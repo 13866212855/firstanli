@@ -1,0 +1,8 @@
+{
+  "name": "初中信息科技教学创新案例智能生成与导出系统",
+  "description": "面向初中信息科技教师的新课程教学创新案例智能生成、在线精修与A4规范化导出工作台，全面对齐2022版信息科技课程标准与教学创新案例征集规范。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

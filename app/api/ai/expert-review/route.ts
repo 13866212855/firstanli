@@ -1,0 +1,146 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { Type, ThinkingLevel } from '@google/genai';
+import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage } from '@/lib/gemini';
+import {
+  TeacherBasicInfo,
+  TeachingInspiration,
+  UnitPlanData,
+  LessonDesignData,
+  PptDeckData,
+} from '@/types/case-study';
+
+export async function POST(req: NextRequest) {
+  try {
+    const { basicInfo, inspiration, unitPlan, lessonDesign, pptDeck } = (await req.json()) as {
+      basicInfo: TeacherBasicInfo;
+      inspiration: TeachingInspiration;
+      unitPlan: UnitPlanData | null;
+      lessonDesign: LessonDesignData | null;
+      pptDeck: PptDeckData | null;
+    };
+
+    const ai = getGeminiClient();
+
+    const handsOnMinutes =
+      lessonDesign?.section7TeachingProcess.rows
+        .filter((r) => r.isHandsOn)
+        .reduce((acc, r) => acc + (r.durationMinutes || 0), 0) ?? 0;
+    const totalMinutes =
+      lessonDesign?.section7TeachingProcess.rows.reduce(
+        (acc, r) => acc + (r.durationMinutes || 0),
+        0
+      ) ?? 45;
+
+    const prompt = `你现在担任教育部课程教材研究所与北京师范大学出版社“新课程背景下教学创新案例征集（第一批）——信息科技学科”的评审组主审专家。
+请严格按照官方《初审一票否决红线》与《复审 100 分评价标准》，对以下教师生成的整套参赛材料进行严肃、客观、可操作性极强的诊断打分：
+
+【申报信息】
+- 教师：${basicInfo.teacherName || '未填写姓名'} | 单位：${basicInfo.schoolName}
+- 专题：${basicInfo.topic} | 年级教材：${basicInfo.textbookVersion} ${basicInfo.gradeBook}
+- 案例名称：${inspiration.caseTitle}
+- 软硬件条件：${inspiration.hardwareEnv}
+
+【材料摘要】
+1. 单元整体规划：${unitPlan ? JSON.stringify({ title: unitPlan.documentTitle, innovations: unitPlan.innovations, goalCount: unitPlan.goalMappingTable.length }) : '尚未生成'}
+2. 课时教学设计：${
+      lessonDesign
+        ? JSON.stringify({
+            title: lessonDesign.documentTitle,
+            objectives: lessonDesign.section4Objectives,
+            innovations: lessonDesign.section6Innovations,
+            handsOnMinutes,
+            totalMinutes,
+            handsOnRatio: `${Math.round((handsOnMinutes / Math.max(totalMinutes, 1)) * 100)}%`,
+            reflection: lessonDesign.section11Reflection,
+            homework: lessonDesign.section12Homework,
+          })
+        : '尚未生成'
+    }
+3. PPT 课件：${pptDeck ? `共 ${pptDeck.slides.length} 页，标题：${pptDeck.deckTitle}` : '尚未生成'}
+
+【审查准则】
+一、5 条初审一票否决红线（redLineChecks，必须严格输出这 5 条）：
+1. 育人导向与意识形态规范（立德树人、无不良导向；若选专题五，须核查AI伦理风险与合规保障）
+2. 课标理念契合度（严格对齐2022版义务教育信息科技课标，非老旧“信息技术”纯工具操作课）
+3. 真实教学情境与实践基础（源于真实课堂/生活情境，非脱离学校硬件条件的虚构方案）
+4. 参赛要素完整性（基本信息、单元规划4列表/3列表、课时12项要素、教学过程3列表及设计意图是否齐备）
+5. 学术规范与原创性（表述严谨、逻辑自洽、无抄袭或违背科学原理的表述）
+
+二、复审 100 分评分维度（dimensions，必须严格按此 5 项及满分输出）：
+1. 育人导向正确（maxScore: 20） -> targetTab: 'tab3'
+2. 课标契合度（maxScore: 20） -> targetTab: 'tab2'
+3. 素养导向（maxScore: 25，重点核查动手实践是否≥50%及完整“设计—实现—调试—优化”闭环） -> targetTab: 'tab3'
+4. 创新导向（maxScore: 25，评估单元及课时创新点是否具体、痛点解决是否扎实、PPT是否避免文字搬家） -> targetTab: 'tab4'
+5. 实践导向（maxScore: 10，评估在乡镇/普通学校硬件条件下的可复制性与学生作业分层落地度） -> targetTab: 'tab5'
+
+请实事求是地指出亮点与具体可修改之处（不要虚高给100分，通常优质可获奖案例在 84~94 分之间，存在缺失要素则扣分并给出精准整改动作）。`;
+
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              totalScore: { type: Type.INTEGER },
+              redLineChecks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    name: { type: Type.STRING },
+                    passed: { type: Type.BOOLEAN },
+                    finding: { type: Type.STRING },
+                  },
+                  required: ['name', 'passed', 'finding'],
+                },
+              },
+              dimensions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    name: { type: Type.STRING },
+                    maxScore: { type: Type.INTEGER },
+                    score: { type: Type.INTEGER },
+                    strengths: { type: Type.STRING },
+                    suggestions: { type: Type.STRING },
+                    targetTab: { type: Type.STRING },
+                  },
+                  required: ['name', 'maxScore', 'score', 'strengths', 'suggestions', 'targetTab'],
+                },
+              },
+              handsOnRatioVerified: { type: Type.BOOLEAN },
+              handsOnMinutesSummary: { type: Type.STRING },
+              aiEthicsComplianceVerified: { type: Type.BOOLEAN },
+              overallVerdict: { type: Type.STRING },
+              priorityActions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: [
+              'totalScore',
+              'redLineChecks',
+              'dimensions',
+              'handsOnRatioVerified',
+              'handsOnMinutesSummary',
+              'aiEthicsComplianceVerified',
+              'overallVerdict',
+              'priorityActions',
+            ],
+          },
+        },
+      })
+    );
+
+    const data = JSON.parse((response.text ?? '{}').trim());
+    return NextResponse.json(data);
+  } catch (error) {
+    const { message, status } = extractApiErrorMessage(error);
+    return NextResponse.json({ error: message }, { status });
+  }
+}

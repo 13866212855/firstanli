@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: var(--font-sans), "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display), "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  }
+
+  .font-mono-nums {
+    font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Official A4 Paper Styling for Screen Preview & Native Print PDF Export */
+.a4-document-sheet {
+  font-family: "SimSun", "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif;
+  color: #111827;
+  line-height: 1.75;
+}
+
+.a4-document-sheet h1,
+.a4-document-sheet h2,
+.a4-document-sheet h3,
+.a4-document-sheet .doc-heading {
+  font-family: "SimHei", "Heiti SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 25.4mm 31.8mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  /* Hide entire app shell during print; only print the active #a4-print-root */
+  .no-print {
+    display: none !important;
+  }
+
+  #a4-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .a4-document-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .a4-document-sheet table {
+    page-break-inside: auto;
+    border-collapse: collapse;
+    width: 100%;
+  }
+
+  .a4-document-sheet thead {
+    display: table-header-group;
+  }
+
+  .a4-document-sheet tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .a4-document-sheet h1,
+  .a4-document-sheet h2,
+  .a4-document-sheet h3 {
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  .page-break-before {
+    page-break-before: always;
+    break-before: page;
+  }
+}

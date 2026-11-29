@@ -20,6 +20,8 @@ import {
 } from '@/types/case-study';
 import BlackboardDiagram from '@/components/diagrams/BlackboardDiagram';
 import AiRewriteButton from '@/components/AiRewriteButton';
+import ExportErrorBanner from '@/components/ExportErrorBanner';
+import { useExportAction } from '@/hooks/use-export-action';
 import { exportLessonDesignDocx } from '@/lib/export-docx';
 import { downloadBlackboardDiagramJpg } from '@/lib/diagram-export';
 
@@ -42,6 +44,8 @@ export default function Tab3LessonDesign({
   isGenerating,
   onOpenPrint,
 }: Props) {
+  const exportAction = useExportAction();
+
   if (!data) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
@@ -90,6 +94,9 @@ export default function Tab3LessonDesign({
 
   return (
     <div className="space-y-6">
+      {exportAction.error && (
+        <ExportErrorBanner message={exportAction.error} onClose={exportAction.clearError} />
+      )}
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-4">
         <div className="min-w-0">
@@ -112,10 +119,11 @@ export default function Tab3LessonDesign({
           </button>
           <button
             type="button"
-            onClick={() => exportLessonDesignDocx(basicInfo, inspiration, data)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={exportAction.busy}
+            onClick={() => exportAction.run(() => exportLessonDesignDocx(basicInfo, inspiration, data))}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FileDown className="w-4 h-4 text-sky-600" />
+            {exportAction.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4 text-sky-600" />}
             导出 Word (.docx)
           </button>
           <button
@@ -647,15 +655,18 @@ export default function Tab3LessonDesign({
             <h4 className="text-base font-semibold text-sky-900">九、板书设计（含思维路径图）</h4>
             <button
               type="button"
+              disabled={exportAction.busy}
               onClick={() =>
-                downloadBlackboardDiagramJpg(
-                  data.section9Blackboard.diagram,
-                  filenames.blackboardDiagramJpg
+                exportAction.run(() =>
+                  downloadBlackboardDiagramJpg(
+                    data.section9Blackboard.diagram,
+                    filenames.blackboardDiagramJpg
+                  )
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 text-xs font-medium hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 text-xs font-medium hover:bg-sky-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ImageDown className="w-4 h-4" />
+              {exportAction.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageDown className="w-4 h-4" />}
               导出高清 JPG（≥300dpi等效）
             </button>
           </div>

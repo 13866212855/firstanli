@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Printer, X, FileCheck2 } from 'lucide-react';
 import {
   LessonDesignData,
@@ -40,6 +40,27 @@ export default function PrintPreviewModal({
   lessonDesign,
   worksheet,
 }: Props) {
+  // onClose 是父组件内联箭头函数，每次渲染都会变；用 ref 承接以免 effect 反复重挂
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  // 打开期间：Esc 关闭 + 锁定背景滚动（关闭/卸载时恢复）
+  useEffect(() => {
+    if (!docType) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [docType]);
+
   if (!docType) return null;
 
   const handlePrint = () => {
@@ -47,7 +68,12 @@ export default function PrintPreviewModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex flex-col overflow-y-auto print:static print:bg-white print:overflow-visible">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={DOC_TITLES[docType]}
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex flex-col overflow-y-auto print:static print:bg-white print:overflow-visible print:backdrop-blur-none"
+    >
       {/* Toolbar (hidden during print) */}
       <div className="no-print sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">

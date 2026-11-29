@@ -17,6 +17,8 @@ import {
   buildOfficialFilenames,
 } from '@/types/case-study';
 import { exportPptxDeck } from '@/lib/export-pptx';
+import ExportErrorBanner from '@/components/ExportErrorBanner';
+import { useExportAction } from '@/hooks/use-export-action';
 
 interface Props {
   basicInfo: TeacherBasicInfo;
@@ -36,7 +38,7 @@ export default function Tab4PptBuilder({
   isGenerating,
 }: Props) {
   const [activeIdx, setActiveIdx] = useState(0);
-  const [exporting, setExporting] = useState(false);
+  const exportAction = useExportAction();
 
   if (!data || !data.slides.length) {
     return (
@@ -68,17 +70,11 @@ export default function Tab4PptBuilder({
     onChange({ ...data, slides: nextSlides });
   };
 
-  const handleExportPptx = async () => {
-    setExporting(true);
-    try {
-      await exportPptxDeck(basicInfo, inspiration, data);
-    } finally {
-      setExporting(false);
-    }
-  };
-
   return (
     <div className="space-y-6">
+      {exportAction.error && (
+        <ExportErrorBanner message={exportAction.error} onClose={exportAction.clearError} />
+      )}
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-4">
         <div className="min-w-0">
@@ -101,11 +97,11 @@ export default function Tab4PptBuilder({
           </button>
           <button
             type="button"
-            onClick={handleExportPptx}
-            disabled={exporting}
+            disabled={exportAction.busy}
+            onClick={() => exportAction.run(() => exportPptxDeck(basicInfo, inspiration, data))}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 text-white text-xs font-medium hover:bg-sky-700 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {exporting ? (
+            {exportAction.busy ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Presentation className="w-4 h-4" />

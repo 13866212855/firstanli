@@ -9,11 +9,15 @@ import {
   ArrowUpRight,
   CheckCircle2,
   XCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { ExpertReviewData } from '@/types/case-study';
+import { isReviewTargetTab } from '@/lib/ai-validate';
 
 interface Props {
   data: ExpertReviewData | null;
+  /** 预审后材料已被修改，报告可能已不再反映当前材料 */
+  isStale: boolean;
   onRunReview: () => void;
   isReviewing: boolean;
   onJumpToTab: (tab: 'tab2' | 'tab3' | 'tab4' | 'tab5') => void;
@@ -21,6 +25,7 @@ interface Props {
 
 export default function Tab6ExpertReview({
   data,
+  isStale,
   onRunReview,
   isReviewing,
   onJumpToTab,
@@ -56,6 +61,27 @@ export default function Tab6ExpertReview({
           )}
         </button>
       </div>
+
+      {isStale && data && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-3 text-sm text-amber-900">
+          <RefreshCw className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <p className="font-semibold">材料已修改，当前预审报告可能已过期</p>
+            <p className="text-xs text-amber-800 mt-0.5">
+              单元整体规划、课时教学设计或课件在本次预审之后被重新生成或精修过，建议重新运行一次专家预审以获得准确的分数线核对。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onRunReview}
+            disabled={isReviewing}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium hover:bg-amber-700 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            立即重新预审
+          </button>
+        </div>
+      )}
 
       {!data ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
@@ -168,7 +194,7 @@ export default function Tab6ExpertReview({
                       </div>
                       <button
                         type="button"
-                        onClick={() => onJumpToTab(dim.targetTab)}
+                        onClick={() => onJumpToTab(isReviewTargetTab(dim.targetTab) ? dim.targetTab : 'tab3')}
                         className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
                       >
                         前往对应标签页精修

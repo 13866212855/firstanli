@@ -1,11 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Type, ThinkingLevel } from '@google/genai';
-import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage } from '@/lib/gemini';
+import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage, parseAiJson, readJsonBody, RequestError } from '@/lib/gemini';
+import { isPlainObject, hasBasicInfoAndInspiration } from '@/lib/ai-validate';
+import { TeacherBasicInfo, TeachingInspiration } from '@/types/case-study';
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { mode, basicInfo, inspiration } = body;
+    const { mode, basicInfo, inspiration } = await readJsonBody<{
+      mode: string;
+      basicInfo: TeacherBasicInfo;
+      inspiration: TeachingInspiration;
+    }>(
+      req,
+      (d): d is { mode: string; basicInfo: TeacherBasicInfo; inspiration: TeachingInspiration } =>
+        isPlainObject(d) &&
+        typeof d.mode === 'string' &&
+        hasBasicInfoAndInspiration(d)
+    );
+    if (mode !== 'polish-title' && mode !== 'expand-idea') {
+      throw new RequestError(`不支持的操作类型：${mode}`, 400);
+    }
     const ai = getGeminiClient();
 
     if (mode === 'polish-title') {
@@ -22,8 +36,8 @@ export async function POST(req: NextRequest) {
 2. 体现真实生活/乡土情境、学科核心方法或素养导向（如“基于……的……设计与实践”“真实情境下……探究”等）。
 3. 给出简短推荐理由（15字以内）。`;
 
-      const response = await withRetry(() =>
-        ai.models.generateContent({
+      const data = await withRetry(async () => {
+        const response = await ai.models.generateContent({
           model: GEMINI_MODEL,
           contents: prompt,
           config: {
@@ -47,10 +61,14 @@ export async function POST(req: NextRequest) {
               required: ['suggestions'],
             },
           },
-        })
-      );
-
-      const data = JSON.parse((response.text ?? '{}').trim());
+        });
+        return parseAiJson(
+          response.text,
+          (d): d is { suggestions: { title: string; reason: string }[] } =>
+            isPlainObject(d) && Array.isArray(d.suggestions),
+          '推荐标题'
+        );
+      });
       return NextResponse.json(data);
     }
 
@@ -69,8 +87,8 @@ export async function POST(req: NextRequest) {
 1. expandedCoreIdea：140～220字，清晰点明痛点情境、核心任务链、工程实践闭环（设计—实现—调试—优化）以及素养落点。
 2. expandedStudentObservation：110～170字，包含学生已知基础、认知迷思/常见卡点、试讲真实反馈亮点。`;
 
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+    const data = await withRetry(async () => {
+      const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
@@ -85,10 +103,16 @@ export async function POST(req: NextRequest) {
             required: ['expandedCoreIdea', 'expandedStudentObservation'],
           },
         },
-      })
-    );
-
-    const data = JSON.parse((response.text ?? '{}').trim());
+      });
+      return parseAiJson(
+        response.text,
+        (d): d is { expandedCoreIdea: string; expandedStudentObservation: string } =>
+          isPlainObject(d) &&
+          typeof d.expandedCoreIdea === 'string' &&
+          typeof d.expandedStudentObservation === 'string',
+        '构想与学情扩写'
+      );
+    });
     return NextResponse.json(data);
   } catch (error) {
     const { message, status } = extractApiErrorMessage(error);

@@ -1,15 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Type, ThinkingLevel } from '@google/genai';
-import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage } from '@/lib/gemini';
+import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage, parseAiJson, readJsonBody } from '@/lib/gemini';
+import { isPlainObject } from '@/lib/ai-validate';
+
+interface RewriteBody {
+  sectionName: string;
+  currentContent: string;
+  instruction: string;
+  contextSummary: string;
+}
+
+const isRewriteBody = (d: unknown): d is RewriteBody =>
+  isPlainObject(d) &&
+  typeof d.sectionName === 'string' &&
+  typeof d.currentContent === 'string' &&
+  typeof d.contextSummary === 'string' &&
+  (d.instruction === undefined || typeof d.instruction === 'string');
 
 export async function POST(req: NextRequest) {
   try {
-    const { sectionName, currentContent, instruction, contextSummary } = (await req.json()) as {
-      sectionName: string;
-      currentContent: string;
-      instruction: string;
-      contextSummary: string;
-    };
+    const { sectionName, currentContent, instruction, contextSummary } = await readJsonBody<RewriteBody>(
+      req,
+      isRewriteBody
+    );
+
+    if (!currentContent.trim()) {
+      return NextResponse.json({ error: '当前内容为空，无法进行局部重写。' }, { status: 400 });
+    }
 
     const ai = getGeminiClient();
 
@@ -30,8 +47,8 @@ ${instruction || '润色语言，使其更符合2022版信息科技课标术语�
 
 要求：直接输出重写后的高质量正文（纯文本，分条清晰，不要输出多余的寒暄语或Markdown代码块包装）。`;
 
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+    const data = await withRetry(async () => {
+      const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
@@ -45,10 +62,14 @@ ${instruction || '润色语言，使其更符合2022版信息科技课标术语�
             required: ['rewrittenText'],
           },
         },
-      })
-    );
-
-    const data = JSON.parse((response.text ?? '{}').trim());
+      });
+      return parseAiJson(
+        response.text,
+        (d): d is { rewrittenText: string } =>
+          isPlainObject(d) && typeof d.rewrittenText === 'string' && d.rewrittenText.trim().length > 0,
+        '局部重写内容'
+      );
+    });
     return NextResponse.json(data);
   } catch (error) {
     const { message, status } = extractApiErrorMessage(error);

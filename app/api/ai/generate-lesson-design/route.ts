@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Type, ThinkingLevel } from '@google/genai';
-import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage } from '@/lib/gemini';
+import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage, parseAiJson, readJsonBody } from '@/lib/gemini';
+import { isLessonDesign, hasBasicInfoAndInspiration, isPlainObject, isUnitPlan } from '@/lib/ai-validate';
 import {
   TeacherBasicInfo,
   TeachingInspiration,
@@ -10,11 +11,21 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
-    const { basicInfo, inspiration, unitPlan } = (await req.json()) as {
+    const { basicInfo, inspiration, unitPlan } = await readJsonBody<{
       basicInfo: TeacherBasicInfo;
       inspiration: TeachingInspiration;
       unitPlan: UnitPlanData | null;
-    };
+    }>(
+      req,
+      (d): d is {
+        basicInfo: TeacherBasicInfo;
+        inspiration: TeachingInspiration;
+        unitPlan: UnitPlanData | null;
+      } =>
+        isPlainObject(d) &&
+        hasBasicInfoAndInspiration(d) &&
+        (d.unitPlan === null || d.unitPlan === undefined || isUnitPlan(d.unitPlan))
+    );
 
     const ai = getGeminiClient();
     const gradeShort = extractGradeShort(basicInfo.gradeBook);
@@ -94,8 +105,8 @@ ${unitContextText}
    - mandatoryTasks（2 条明确标记为必做的分层基础/巩固任务）
    - optionalTasks（2 条明确标记为选做的拓展/跨学科探究任务）`;
 
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+    const data = await withRetry(async () => {
+      const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
@@ -341,10 +352,9 @@ ${unitContextText}
             ],
           },
         },
-      })
-    );
-
-    const data = JSON.parse((response.text ?? '{}').trim());
+      });
+      return parseAiJson(response.text, isLessonDesign, '《课时教学设计》');
+    });
     return NextResponse.json(data);
   } catch (error) {
     const { message, status } = extractApiErrorMessage(error);

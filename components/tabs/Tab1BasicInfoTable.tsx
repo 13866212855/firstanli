@@ -1,9 +1,11 @@
 'use client';
 
 import React from 'react';
-import { FileDown, Printer, Stamp } from 'lucide-react';
+import { FileDown, Printer, Stamp, Loader2 } from 'lucide-react';
 import { TeacherBasicInfo, TeachingInspiration } from '@/types/case-study';
 import { exportBasicInfoDocx } from '@/lib/export-docx';
+import { useExportAction } from '@/hooks/use-export-action';
+import ExportErrorBanner from '@/components/ExportErrorBanner';
 
 interface Props {
   basicInfo: TeacherBasicInfo;
@@ -12,8 +14,13 @@ interface Props {
 }
 
 export default function Tab1BasicInfoTable({ basicInfo, inspiration, onOpenPrint }: Props) {
+  const exportAction = useExportAction();
+
   return (
     <div className="space-y-5">
+      {exportAction.error && (
+        <ExportErrorBanner message={exportAction.error} onClose={exportAction.clearError} />
+      )}
       {/* Action Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-4">
         <div>
@@ -25,10 +32,15 @@ export default function Tab1BasicInfoTable({ basicInfo, inspiration, onOpenPrint
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => exportBasicInfoDocx(basicInfo, inspiration)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={exportAction.busy}
+            onClick={() => exportAction.run(() => exportBasicInfoDocx(basicInfo, inspiration))}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FileDown className="w-4 h-4 text-sky-600" />
+            {exportAction.busy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <FileDown className="w-4 h-4 text-sky-600" />
+            )}
             导出 Word (.docx)
           </button>
           <button

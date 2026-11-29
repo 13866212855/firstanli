@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Type, ThinkingLevel } from '@google/genai';
-import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage } from '@/lib/gemini';
+import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage, parseAiJson, readJsonBody } from '@/lib/gemini';
+import { isUnitPlan, hasBasicInfoAndInspiration } from '@/lib/ai-validate';
 import { TeacherBasicInfo, TeachingInspiration, extractGradeShort } from '@/types/case-study';
 
 export async function POST(req: NextRequest) {
   try {
-    const { basicInfo, inspiration } = (await req.json()) as {
+    const { basicInfo, inspiration } = await readJsonBody<{
       basicInfo: TeacherBasicInfo;
       inspiration: TeachingInspiration;
-    };
+    }>(req, (d): d is { basicInfo: TeacherBasicInfo; inspiration: TeachingInspiration } =>
+      hasBasicInfoAndInspiration(d)
+    );
 
     const ai = getGeminiClient();
     const gradeShort = extractGradeShort(basicInfo.gradeBook);
@@ -54,8 +57,8 @@ export async function POST(req: NextRequest) {
      * whatsNew（“新”在哪里——如教材内容重组方式、实验/开源工具低成本替代、真实乡土情境嵌入等）
      * painPointSolved（解决了传统课堂中的哪些真实教学痛点）`;
 
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+    const data = await withRetry(async () => {
+      const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
@@ -146,10 +149,9 @@ export async function POST(req: NextRequest) {
             ],
           },
         },
-      })
-    );
-
-    const data = JSON.parse((response.text ?? '{}').trim());
+      });
+      return parseAiJson(response.text, isUnitPlan, '《单元整体规划》');
+    });
     return NextResponse.json(data);
   } catch (error) {
     const { message, status } = extractApiErrorMessage(error);

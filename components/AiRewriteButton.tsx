@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Sparkles, Loader2, Check, X } from 'lucide-react';
+import { postJson } from '@/lib/client-ai';
 
 interface Props {
   sectionName: string;
@@ -31,18 +32,11 @@ export default function AiRewriteButton({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/ai/rewrite-section', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sectionName,
-          currentContent,
-          instruction,
-          contextSummary,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || '局部重写失败');
+      const json = await postJson<{ rewrittenText: string }>(
+        '/api/ai/rewrite-section',
+        { sectionName, currentContent, instruction, contextSummary },
+        '局部重写'
+      );
       if (json.rewrittenText) {
         onApply(json.rewrittenText);
         setOpen(false);
@@ -102,13 +96,20 @@ export default function AiRewriteButton({
           type="text"
           value={instruction}
           onChange={(e) => setInstruction(e.target.value)}
-          placeholder="输入修改要求（留空则默认按课标规范润色）"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !loading) {
+              e.preventDefault();
+              handleRewrite();
+            }
+          }}
+          placeholder="输入修改要求（留空则默认按课标规范润色，回车直接提交）"
           className="flex-1 px-3 py-1.5 text-xs rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:border-sky-600"
         />
         <button
           type="button"
           onClick={handleRewrite}
-          disabled={loading}
+          disabled={loading || !currentContent.trim()}
+          title={currentContent.trim() ? undefined : '当前内容为空，无法重写'}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-600 text-white text-xs font-medium hover:bg-sky-700 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
         >
           {loading ? (

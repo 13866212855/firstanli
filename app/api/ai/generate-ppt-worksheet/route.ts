@@ -1,19 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Type, ThinkingLevel } from '@google/genai';
-import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage } from '@/lib/gemini';
+import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage, parseAiJson, readJsonBody } from '@/lib/gemini';
+import { isPlainObject, isPptDeck, isWorksheet, isLessonDesign, hasBasicInfoAndInspiration, normalizePptSlide } from '@/lib/ai-validate';
 import {
   TeacherBasicInfo,
   TeachingInspiration,
   LessonDesignData,
+  PptDeckData,
+  WorksheetData,
 } from '@/types/case-study';
 
 export async function POST(req: NextRequest) {
   try {
-    const { basicInfo, inspiration, lessonDesign } = (await req.json()) as {
+    const { basicInfo, inspiration, lessonDesign } = await readJsonBody<{
       basicInfo: TeacherBasicInfo;
       inspiration: TeachingInspiration;
       lessonDesign: LessonDesignData | null;
-    };
+    }>(
+      req,
+      (d): d is {
+        basicInfo: TeacherBasicInfo;
+        inspiration: TeachingInspiration;
+        lessonDesign: LessonDesignData | null;
+      } =>
+        isPlainObject(d) &&
+        hasBasicInfoAndInspiration(d) &&
+        (d.lessonDesign === null || d.lessonDesign === undefined || isLessonDesign(d.lessonDesign))
+    );
 
     const ai = getGeminiClient();
 
@@ -45,8 +58,8 @@ ${lessonSummary}
 layoutType 必须从以下 8 种严格挑选：
 "封面页" | "情境导入页" | "目标导航页" | "概念图解页" | "任务驱动页" | "实验调试页" | "评价量规页" | "总结拓展页"`;
 
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+    const data = await withRetry(async () => {
+      const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
@@ -65,7 +78,16 @@ layoutType 必须从以下 8 种严格挑选：
                       type: Type.OBJECT,
                       properties: {
                         slideNumber: { type: Type.INTEGER },
-                        layoutType: { type: Type.STRING },
+                        layoutType: { type: Type.STRING, enum: [
+                          '封面页',
+                          '情境导入页',
+                          '目标导航页',
+                          '概念图解页',
+                          '任务驱动页',
+                          '实验调试页',
+                          '评价量规页',
+                          '总结拓展页',
+                        ] },
                         title: { type: Type.STRING },
                         subtitle: { type: Type.STRING },
                         bulletPoints: {
@@ -149,11 +171,18 @@ layoutType 必须从以下 8 种严格挑选：
             required: ['pptDeck', 'worksheet'],
           },
         },
-      })
-    );
-
-    const data = JSON.parse((response.text ?? '{}').trim());
-    return NextResponse.json(data);
+      });
+      return parseAiJson(
+        response.text,
+        (d): d is { pptDeck: PptDeckData; worksheet: WorksheetData } =>
+          isPlainObject(d) && isPptDeck(d.pptDeck) && isWorksheet(d.worksheet),
+        '《课时教学课件》与《学习任务单》'
+      );
+    });
+    return NextResponse.json({
+      pptDeck: { ...data.pptDeck, slides: data.pptDeck.slides.map(normalizePptSlide) },
+      worksheet: data.worksheet,
+    });
   } catch (error) {
     const { message, status } = extractApiErrorMessage(error);
     return NextResponse.json({ error: message }, { status });

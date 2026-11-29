@@ -42,6 +42,8 @@ interface Props {
   pptDeck: PptDeckData | null;
   worksheet: WorksheetData | null;
   expertReview: ExpertReviewData | null;
+  /** 预审报告生成后材料又被修改 => true，提示重新预审 */
+  isReviewStale: boolean;
   onChangeUnitPlan: (d: UnitPlanData) => void;
   onChangeLessonDesign: (d: LessonDesignData) => void;
   onChangePptDeck: (d: PptDeckData) => void;
@@ -67,6 +69,7 @@ export default function Step3Workspace({
   pptDeck,
   worksheet,
   expertReview,
+  isReviewStale,
   onChangeUnitPlan,
   onChangeLessonDesign,
   onChangePptDeck,
@@ -92,7 +95,7 @@ export default function Step3Workspace({
     { id: 'tab3', label: '3. 课时教学设计', icon: BookOpenCheck, ready: Boolean(lessonDesign) },
     { id: 'tab4', label: '4. 课时教学课件', icon: Presentation, ready: Boolean(pptDeck) },
     { id: 'tab5', label: '5. 学习任务单', icon: ClipboardList, ready: Boolean(worksheet) },
-    { id: 'tab6', label: '6. AI 专家预审', icon: Award, ready: Boolean(expertReview) },
+    { id: 'tab6', label: '6. AI 专家预审', icon: Award, ready: Boolean(expertReview) && !isReviewStale },
   ];
 
   return (
@@ -225,6 +228,7 @@ export default function Step3Workspace({
         {activeTab === 'tab6' && (
           <Tab6ExpertReview
             data={expertReview}
+            isStale={isReviewStale}
             onRunReview={onRunExpertReview}
             isReviewing={loadingModule === 'review'}
             onJumpToTab={(t) => onTabChange(t)}

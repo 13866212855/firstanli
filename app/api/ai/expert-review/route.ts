@@ -1,6 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Type, ThinkingLevel } from '@google/genai';
-import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage } from '@/lib/gemini';
+import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage, parseAiJson, readJsonBody } from '@/lib/gemini';
+import {
+  REVIEW_TARGET_TABS,
+  isExpertReview,
+  hasBasicInfoAndInspiration,
+  isPlainObject,
+  isLessonDesign,
+  isPptDeck,
+  isUnitPlan,
+  normalizeExpertReview,
+} from '@/lib/ai-validate';
 import {
   TeacherBasicInfo,
   TeachingInspiration,
@@ -9,15 +19,31 @@ import {
   PptDeckData,
 } from '@/types/case-study';
 
+const isNullable = (v: unknown) => v === null || v === undefined;
+
 export async function POST(req: NextRequest) {
   try {
-    const { basicInfo, inspiration, unitPlan, lessonDesign, pptDeck } = (await req.json()) as {
+    const { basicInfo, inspiration, unitPlan, lessonDesign, pptDeck } = await readJsonBody<{
       basicInfo: TeacherBasicInfo;
       inspiration: TeachingInspiration;
       unitPlan: UnitPlanData | null;
       lessonDesign: LessonDesignData | null;
       pptDeck: PptDeckData | null;
-    };
+    }>(
+      req,
+      (d): d is {
+        basicInfo: TeacherBasicInfo;
+        inspiration: TeachingInspiration;
+        unitPlan: UnitPlanData | null;
+        lessonDesign: LessonDesignData | null;
+        pptDeck: PptDeckData | null;
+      } =>
+        isPlainObject(d) &&
+        hasBasicInfoAndInspiration(d) &&
+        (isNullable(d.unitPlan) || isUnitPlan(d.unitPlan)) &&
+        (isNullable(d.lessonDesign) || isLessonDesign(d.lessonDesign)) &&
+        (isNullable(d.pptDeck) || isPptDeck(d.pptDeck))
+    );
 
     const ai = getGeminiClient();
 
@@ -75,8 +101,8 @@ export async function POST(req: NextRequest) {
 
 请实事求是地指出亮点与具体可修改之处（不要虚高给100分，通常优质可获奖案例在 84~94 分之间，存在缺失要素则扣分并给出精准整改动作）。`;
 
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+    const data = await withRetry(async () => {
+      const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
@@ -108,7 +134,7 @@ export async function POST(req: NextRequest) {
                     score: { type: Type.INTEGER },
                     strengths: { type: Type.STRING },
                     suggestions: { type: Type.STRING },
-                    targetTab: { type: Type.STRING },
+                    targetTab: { type: Type.STRING, enum: [...REVIEW_TARGET_TABS] },
                   },
                   required: ['name', 'maxScore', 'score', 'strengths', 'suggestions', 'targetTab'],
                 },
@@ -134,11 +160,10 @@ export async function POST(req: NextRequest) {
             ],
           },
         },
-      })
-    );
-
-    const data = JSON.parse((response.text ?? '{}').trim());
-    return NextResponse.json(data);
+      });
+      return parseAiJson(response.text, isExpertReview, '《专家预审报告》');
+    });
+    return NextResponse.json(normalizeExpertReview(data));
   } catch (error) {
     const { message, status } = extractApiErrorMessage(error);
     return NextResponse.json({ error: message }, { status });

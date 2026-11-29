@@ -34,6 +34,8 @@ import {
   downloadUnitDiagramJpg,
 } from '@/lib/diagram-export';
 import { PrintDocType } from '@/components/PrintPreviewModal';
+import ExportErrorBanner from '@/components/ExportErrorBanner';
+import { useExportAction } from '@/hooks/use-export-action';
 
 interface Props {
   basicInfo: TeacherBasicInfo;
@@ -65,17 +67,11 @@ export default function Step4ExportCenter({
   onBackToStep3,
 }: Props) {
   const filenames = buildOfficialFilenames(basicInfo, inspiration);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [checked, setChecked] = useState<boolean[]>(() => CHECKLIST_ITEMS.map(() => false));
-
-  const runDownload = async (key: string, fn: () => Promise<void>) => {
-    setBusyKey(key);
-    try {
-      await fn();
-    } finally {
-      setBusyKey(null);
-    }
-  };
+  const exportAction = useExportAction();
+  const { busyKey, error: exportError } = exportAction;
+  // 保持原有 `runDownload(key, fn)` 调用约定，内部统一委托给 hook
+  const runDownload = (key: string, fn: () => Promise<void>) => exportAction.run(fn, key);
 
   const toggleCheck = (idx: number) => {
     setChecked((prev) => prev.map((v, i) => (i === idx ? !v : v)));
@@ -103,6 +99,10 @@ export default function Step4ExportCenter({
           返回第 3 步继续精修
         </button>
       </div>
+
+      {exportError && (
+        <ExportErrorBanner message={exportError} onClose={exportAction.clearError} />
+      )}
 
       {!basicInfo.teacherName.trim() && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-center gap-3 text-sm text-amber-900">

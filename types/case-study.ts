@@ -308,6 +308,12 @@ export interface CaseStudyState {
   pptDeck: PptDeckData | null;
   worksheet: WorksheetData | null;
   expertReview: ExpertReviewData | null;
+  /**
+   * 生成专家预审时所用材料（unitPlan/lessonDesign/pptDeck）的哈希签名。
+   * 与当前材料签名不一致 => 预审已过期，需重新预审。
+   * 旧版本地存储中可能缺失，此时视为过期。
+   */
+  reviewSignature?: string | null;
 }
 
 export const DEFAULT_BASIC_INFO: TeacherBasicInfo = {
@@ -399,7 +405,12 @@ export function extractGradeShort(gradeBook: GradeLevel): string {
 
 export function buildOfficialFilenames(info: TeacherBasicInfo, inspiration: TeachingInspiration) {
   const safeName = (info.teacherName || '教师姓名').trim();
-  const safeCase = (inspiration.caseTitle || '案例名称').trim().replace(/[\\/:*?"<>|]/g, '_');
+  // 案例名截断到 60 字，避免 AI 润色/手工输入的超长标题撑爆 Windows 260 字符路径限制
+  const MAX_CASE_LEN = 60;
+  const safeCase = (inspiration.caseTitle || '案例名称')
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .slice(0, MAX_CASE_LEN);
   const gradeShort = extractGradeShort(info.gradeBook);
   const prefix = `信息科技-初中-${gradeShort}-${info.topic}-${safeCase}-${safeName}`;
 

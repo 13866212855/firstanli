@@ -10,6 +10,8 @@ import {
 } from '@/types/case-study';
 import UnitStructureDiagram from '@/components/diagrams/UnitStructureDiagram';
 import AiRewriteButton from '@/components/AiRewriteButton';
+import ExportErrorBanner from '@/components/ExportErrorBanner';
+import { useExportAction } from '@/hooks/use-export-action';
 import { exportUnitPlanDocx } from '@/lib/export-docx';
 import { downloadUnitDiagramJpg } from '@/lib/diagram-export';
 
@@ -32,6 +34,8 @@ export default function Tab2UnitPlan({
   isGenerating,
   onOpenPrint,
 }: Props) {
+  const exportAction = useExportAction();
+
   if (!data) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
@@ -77,6 +81,9 @@ export default function Tab2UnitPlan({
 
   return (
     <div className="space-y-6">
+      {exportAction.error && (
+        <ExportErrorBanner message={exportAction.error} onClose={exportAction.clearError} />
+      )}
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-4">
         <div className="min-w-0">
@@ -99,10 +106,11 @@ export default function Tab2UnitPlan({
           </button>
           <button
             type="button"
-            onClick={() => exportUnitPlanDocx(basicInfo, inspiration, data)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={exportAction.busy}
+            onClick={() => exportAction.run(() => exportUnitPlanDocx(basicInfo, inspiration, data))}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FileDown className="w-4 h-4 text-sky-600" />
+            {exportAction.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4 text-sky-600" />}
             导出 Word (.docx)
           </button>
           <button
@@ -225,10 +233,15 @@ export default function Tab2UnitPlan({
             <h4 className="text-base font-semibold text-sky-900">二、单元内容结构</h4>
             <button
               type="button"
-              onClick={() => downloadUnitDiagramJpg(data.structureDiagram, filenames.unitDiagramJpg)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 text-xs font-medium hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              disabled={exportAction.busy}
+              onClick={() =>
+                exportAction.run(() =>
+                  downloadUnitDiagramJpg(data.structureDiagram, filenames.unitDiagramJpg)
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 text-xs font-medium hover:bg-sky-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ImageDown className="w-4 h-4" />
+              {exportAction.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageDown className="w-4 h-4" />}
               导出高清 JPG（≥300dpi等效）
             </button>
           </div>

@@ -9,6 +9,8 @@ import {
   buildOfficialFilenames,
 } from '@/types/case-study';
 import { exportWorksheetDocx } from '@/lib/export-docx';
+import ExportErrorBanner from '@/components/ExportErrorBanner';
+import { useExportAction } from '@/hooks/use-export-action';
 
 interface Props {
   basicInfo: TeacherBasicInfo;
@@ -29,6 +31,8 @@ export default function Tab5Worksheet({
   isGenerating,
   onOpenPrint,
 }: Props) {
+  const exportAction = useExportAction();
+
   if (!data) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
@@ -53,6 +57,9 @@ export default function Tab5Worksheet({
 
   return (
     <div className="space-y-6">
+      {exportAction.error && (
+        <ExportErrorBanner message={exportAction.error} onClose={exportAction.clearError} />
+      )}
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-4">
         <div className="min-w-0">
@@ -75,10 +82,11 @@ export default function Tab5Worksheet({
           </button>
           <button
             type="button"
-            onClick={() => exportWorksheetDocx(basicInfo, inspiration, data)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={exportAction.busy}
+            onClick={() => exportAction.run(() => exportWorksheetDocx(basicInfo, inspiration, data))}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FileDown className="w-4 h-4 text-sky-600" />
+            {exportAction.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4 text-sky-600" />}
             导出 Word (.docx)
           </button>
           <button

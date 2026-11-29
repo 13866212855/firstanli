@@ -16,6 +16,7 @@ import {
   TeacherBasicInfo,
   TeachingInspiration,
 } from '@/types/case-study';
+import { postJson } from '@/lib/client-ai';
 
 interface Props {
   basicInfo: TeacherBasicInfo;
@@ -57,17 +58,11 @@ export default function Step2Inspiration({
     setPolishingTitle(true);
     setAiError(null);
     try {
-      const res = await fetch('/api/ai/polish-title', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'polish-title',
-          basicInfo,
-          inspiration: data,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || '标题润色失败');
+      const json = await postJson<{ suggestions: { title: string; reason: string }[] }>(
+        '/api/ai/polish-title',
+        { mode: 'polish-title', basicInfo, inspiration: data },
+        '标题润色'
+      );
       setTitleOptions(json.suggestions || []);
     } catch (e) {
       setAiError(e instanceof Error ? e.message : '请求失败');
@@ -80,17 +75,11 @@ export default function Step2Inspiration({
     setExpandingIdea(true);
     setAiError(null);
     try {
-      const res = await fetch('/api/ai/polish-title', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'expand-idea',
-          basicInfo,
-          inspiration: data,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || '构想扩写失败');
+      const json = await postJson<{ expandedCoreIdea: string; expandedStudentObservation: string }>(
+        '/api/ai/polish-title',
+        { mode: 'expand-idea', basicInfo, inspiration: data },
+        '构想扩写'
+      );
       onChange({
         ...data,
         coreIdea: json.expandedCoreIdea || data.coreIdea,

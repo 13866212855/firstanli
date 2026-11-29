@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   UserCheck,
@@ -11,6 +11,7 @@ import {
   Check,
   AlertCircle,
   Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import {
   CaseStudyState,
@@ -23,6 +24,15 @@ import {
   WorksheetData,
   ExpertReviewData,
 } from '@/types/case-study';
+import {
+  isExpertReview,
+  isLessonDesign,
+  isPptDeck,
+  isUnitPlan,
+  isWorksheet,
+  getReviewSignature,
+} from '@/lib/ai-validate';
+import { postJson } from '@/lib/client-ai';
 import Step1BasicInfo from '@/components/Step1BasicInfo';
 import Step2Inspiration from '@/components/Step2Inspiration';
 import Step3Workspace, { WorkspaceTabId } from '@/components/Step3Workspace';
@@ -30,8 +40,21 @@ import Step4ExportCenter from '@/components/Step4ExportCenter';
 import PrintPreviewModal, { PrintDocType } from '@/components/PrintPreviewModal';
 
 const STORAGE_KEY = 'chuzhong_it_case_workbench_v1';
+const UI_STORAGE_KEY = 'chuzhong_it_case_workbench_ui_v1';
+const PERSIST_DEBOUNCE_MS = 400;
+const RESET_ARM_TIMEOUT_MS = 5000;
 
 type WizardStep = 1 | 2 | 3 | 4;
+
+const TAB_IDS: readonly WorkspaceTabId[] = ['tab1', 'tab2', 'tab3', 'tab4', 'tab5', 'tab6'];
+
+function isWizardStep(value: unknown): value is WizardStep {
+  return value === 1 || value === 2 || value === 3 || value === 4;
+}
+
+function isWorkspaceTab(value: unknown): value is WorkspaceTabId {
+  return typeof value === 'string' && (TAB_IDS as readonly string[]).includes(value);
+}
 
 const INITIAL_STATE: CaseStudyState = {
   basicInfo: DEFAULT_BASIC_INFO,
@@ -41,6 +64,7 @@ const INITIAL_STATE: CaseStudyState = {
   pptDeck: null,
   worksheet: null,
   expertReview: null,
+  reviewSignature: null,
 };
 
 export default function CaseWorkbench() {
@@ -54,6 +78,15 @@ export default function CaseWorkbench() {
   const [progressText, setProgressText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [printDocType, setPrintDocType] = useState<PrintDocType | null>(null);
+  const [resetArmed, setResetArmed] = useState(false);
+
+  const persistTimerRef = useRef<number | null>(null);
+  const resetTimerRef = useRef<number | null>(null);
+  // 供 pagehide 时同步 flush 使用，避免闭包拿到旧 state
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   // Restore saved state safely on client mount
   useEffect(() => {
@@ -66,12 +99,19 @@ export default function CaseWorkbench() {
             ...prev,
             basicInfo: { ...DEFAULT_BASIC_INFO, ...(parsed.basicInfo || {}) },
             inspiration: { ...DEFAULT_INSPIRATION, ...(parsed.inspiration || {}) },
-            unitPlan: parsed.unitPlan ?? null,
-            lessonDesign: parsed.lessonDesign ?? null,
-            pptDeck: parsed.pptDeck ?? null,
-            worksheet: parsed.worksheet ?? null,
-            expertReview: parsed.expertReview ?? null,
+            unitPlan: isUnitPlan(parsed.unitPlan) ? parsed.unitPlan : null,
+            lessonDesign: isLessonDesign(parsed.lessonDesign) ? parsed.lessonDesign : null,
+            pptDeck: isPptDeck(parsed.pptDeck) ? parsed.pptDeck : null,
+            worksheet: isWorksheet(parsed.worksheet) ? parsed.worksheet : null,
+            expertReview: isExpertReview(parsed.expertReview) ? parsed.expertReview : null,
+            reviewSignature: typeof parsed.reviewSignature === 'string' ? parsed.reviewSignature : null,
           }));
+        }
+        const savedUi = localStorage.getItem(UI_STORAGE_KEY);
+        if (savedUi) {
+          const ui = JSON.parse(savedUi) as { step?: unknown; activeTab?: unknown };
+          if (isWizardStep(ui.step)) setStep(ui.step);
+          if (isWorkspaceTab(ui.activeTab)) setActiveTab(ui.activeTab);
         }
       } catch {
         // Ignore malformed storage
@@ -82,15 +122,75 @@ export default function CaseWorkbench() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Persist edits automatically
+  // Persist edits automatically (debounced: typing in a field no longer re-serializes the whole case every keystroke)
+  useEffect(() => {
+    if (!hydrated) return;
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      persistTimerRef.current = null;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch {
+        // Ignore quota errors
+      }
+    }, PERSIST_DEBOUNCE_MS);
+  }, [state, hydrated]);
+
+  // Flush any pending (debounced) write when the page is hidden/closed, so the last edits are never lost
+  useEffect(() => {
+    const flush = () => {
+      if (persistTimerRef.current === null) return;
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
+      } catch {
+        // Ignore quota errors
+      }
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
+
+  // Remember which step / tab the teacher was on so a refresh lands back where they left off
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(UI_STORAGE_KEY, JSON.stringify({ step, activeTab }));
     } catch {
       // Ignore quota errors
     }
-  }, [state, hydrated]);
+  }, [step, activeTab, hydrated]);
+
+  // Warn before accidentally closing the tab while an AI generation is in flight
+  useEffect(() => {
+    if (!loadingModule) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [loadingModule]);
+
+  // Clear the "confirm reset" arm timer on unmount
+  useEffect(
+    () => () => {
+      if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+    },
+    []
+  );
+
+  // Expert review goes stale as soon as any reviewed material changes afterwards
+  const currentReviewSignature = useMemo(
+    () => getReviewSignature(state.unitPlan, state.lessonDesign, state.pptDeck),
+    [state.unitPlan, state.lessonDesign, state.pptDeck]
+  );
+  const isReviewStale =
+    Boolean(state.expertReview) && state.reviewSignature !== currentReviewSignature;
 
   const handleApplyPreset = (preset: PresetCaseTemplate) => {
     setState((prev) => ({
@@ -110,18 +210,13 @@ export default function CaseWorkbench() {
     setProgressText('步骤 1/4：正在依据2022版课标生成《单元整体规划》与结构图...');
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/ai/generate-unit-plan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          basicInfo: currentState.basicInfo,
-          inspiration: currentState.inspiration,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || '生成单元整体规划失败');
+      const json = await postJson<UnitPlanData>(
+        '/api/ai/generate-unit-plan',
+        { basicInfo: currentState.basicInfo, inspiration: currentState.inspiration },
+        '生成单元整体规划'
+      );
       setState((prev) => ({ ...prev, unitPlan: json }));
-      return json as UnitPlanData;
+      return json;
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '生成单元整体规划失败');
       return null;
@@ -138,19 +233,17 @@ export default function CaseWorkbench() {
     setProgressText('步骤 2/4：正在生成《课时教学设计》（12项核心要素 · 动手实践≥50%）...');
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/ai/generate-lesson-design', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const json = await postJson<LessonDesignData>(
+        '/api/ai/generate-lesson-design',
+        {
           basicInfo: state.basicInfo,
           inspiration: state.inspiration,
           unitPlan: unitOverride !== undefined ? unitOverride : state.unitPlan,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || '生成课时教学设计失败');
+        },
+        '生成课时教学设计'
+      );
       setState((prev) => ({ ...prev, lessonDesign: json }));
-      return json as LessonDesignData;
+      return json;
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '生成课时教学设计失败');
       return null;
@@ -167,18 +260,15 @@ export default function CaseWorkbench() {
     setProgressText('步骤 3/4：正在同步生成《课时教学课件》(12页) 与《学习任务单》...');
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/ai/generate-ppt-worksheet', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const json = await postJson<{ pptDeck: PptDeckData; worksheet: WorksheetData }>(
+        '/api/ai/generate-ppt-worksheet',
+        {
           basicInfo: state.basicInfo,
           inspiration: state.inspiration,
-          lessonDesign:
-            lessonOverride !== undefined ? lessonOverride : state.lessonDesign,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || '生成课件与任务单失败');
+          lessonDesign: lessonOverride !== undefined ? lessonOverride : state.lessonDesign,
+        },
+        '生成课件与任务单'
+      );
       setState((prev) => ({
         ...prev,
         pptDeck: json.pptDeck,
@@ -200,22 +290,18 @@ export default function CaseWorkbench() {
     setLoadingModule('review');
     setProgressText('步骤 4/4：正在进行 5 条一票否决红线核查与 100 分专家预审...');
     setErrorMsg(null);
+    const payload = {
+      basicInfo: state.basicInfo,
+      inspiration: state.inspiration,
+      unitPlan: overrides?.unitPlan ?? state.unitPlan,
+      lessonDesign: overrides?.lessonDesign ?? state.lessonDesign,
+      pptDeck: overrides?.pptDeck ?? state.pptDeck,
+    };
     try {
-      const res = await fetch('/api/ai/expert-review', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          basicInfo: state.basicInfo,
-          inspiration: state.inspiration,
-          unitPlan: overrides?.unitPlan ?? state.unitPlan,
-          lessonDesign: overrides?.lessonDesign ?? state.lessonDesign,
-          pptDeck: overrides?.pptDeck ?? state.pptDeck,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || '专家预审失败');
-      setState((prev) => ({ ...prev, expertReview: json }));
-      return json as ExpertReviewData;
+      const json = await postJson<ExpertReviewData>('/api/ai/expert-review', payload, '专家预审');
+      const signature = getReviewSignature(payload.unitPlan, payload.lessonDesign, payload.pptDeck);
+      setState((prev) => ({ ...prev, expertReview: json, reviewSignature: signature }));
+      return json;
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '专家预审失败');
       return null;
@@ -248,9 +334,30 @@ export default function CaseWorkbench() {
     });
   };
 
-  const handleReset = () => {
+  // Two-step confirm: the first click only "arms" the button, a second click within 5s actually resets.
+  // This prevents one accidental click from wiping AI-generated materials that cost real quota.
+  const disarmReset = () => {
+    if (resetTimerRef.current) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    setResetArmed(false);
+  };
+
+  const handleResetClick = () => {
+    if (loadingModule) return;
+    if (!resetArmed) {
+      setResetArmed(true);
+      resetTimerRef.current = window.setTimeout(() => {
+        resetTimerRef.current = null;
+        setResetArmed(false);
+      }, RESET_ARM_TIMEOUT_MS);
+      return;
+    }
+    disarmReset();
     setState(INITIAL_STATE);
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(UI_STORAGE_KEY);
     setStep(1);
     setActiveTab('tab1');
     setErrorMsg(null);
@@ -362,14 +469,19 @@ export default function CaseWorkbench() {
                   { label: '课时教学设计', ready: Boolean(state.lessonDesign) },
                   { label: '课时教学课件', ready: Boolean(state.pptDeck) },
                   { label: '学习任务单', ready: Boolean(state.worksheet) },
-                  { label: '专家100分预审', ready: Boolean(state.expertReview) },
+                  { label: '专家100分预审', ready: Boolean(state.expertReview) && !isReviewStale },
                 ].map((item) => (
                   <div
                     key={item.label}
                     className="flex items-center justify-between text-slate-700"
                   >
                     <span>{item.label}</span>
-                    {item.ready ? (
+                    {item.label === '专家100分预审' && isReviewStale ? (
+                      <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        需重新预审
+                      </span>
+                    ) : item.ready ? (
                       <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
                         <Check className="w-3.5 h-3.5" />
                         已就绪
@@ -393,11 +505,17 @@ export default function CaseWorkbench() {
             )}
             <button
               type="button"
-              onClick={handleReset}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs font-medium hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+              onClick={handleResetClick}
+              disabled={Boolean(loadingModule)}
+              aria-pressed={resetArmed}
+              className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                resetArmed
+                  ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              重置为初始默认模板
+              {resetArmed ? '再次点击确认清空（5 秒内有效）' : '重置为初始默认模板'}
             </button>
           </div>
         </aside>
@@ -460,6 +578,7 @@ export default function CaseWorkbench() {
                   pptDeck={state.pptDeck}
                   worksheet={state.worksheet}
                   expertReview={state.expertReview}
+                  isReviewStale={isReviewStale}
                   onChangeUnitPlan={(unitPlan) => setState((prev) => ({ ...prev, unitPlan }))}
                   onChangeLessonDesign={(lessonDesign) =>
                     setState((prev) => ({ ...prev, lessonDesign }))

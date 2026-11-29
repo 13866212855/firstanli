@@ -4,7 +4,7 @@ import { readLlmConfig, LlmConfig } from '@/lib/llm-config';
  * 兼容旧路由的 import；实际使用的模型始终取自后台配置（textModel）。
  * 未配置时 lib/llm-config.ts 会回退到 DEFAULT_LLM_CONFIG。
  */
-export const GEMINI_MODEL = 'agnes-3.0-flash';
+export const GEMINI_MODEL = 'agnes-2.5-flash';
 
 export class AiDataError extends Error {
   readonly status = 502;
@@ -131,7 +131,7 @@ function buildClient(config: LlmConfig): AiClientLike {
             },
           };
         }
-        const response = await fetch(`${baseUrl}/chat/completions`, {
+        let response = await fetch(`${baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -140,6 +140,30 @@ function buildClient(config: LlmConfig): AiClientLike {
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(180000),
         });
+        // 若上游网关/模型不支持嵌套 strict json_schema（返回 400），自动回退到 json_object + schema 提示
+        if (response.status === 400 && schema) {
+          const jsonSchema = toJsonSchema(schema);
+          const fallbackBody: Record<string, unknown> = {
+            model: config.textModel,
+            messages: [
+              {
+                role: 'user',
+                content: `${contents}\n\n【输出格式要求】必须严格返回单个合法 JSON 对象（不要输出任何额外说明或 Markdown 标记），字段结构严格遵循以下 JSON Schema：\n${JSON.stringify(jsonSchema)}`,
+              },
+            ],
+            response_format: { type: 'json_object' },
+            stream: false,
+          };
+          response = await fetch(`${baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${config.apiKey}`,
+            },
+            body: JSON.stringify(fallbackBody),
+            signal: AbortSignal.timeout(180000),
+          });
+        }
         if (!response.ok) {
           const detail = await response.text().catch(() => '');
           throw new Error(`AI 服务返回 HTTP ${response.status}：${detail.slice(0, 300)}`);
@@ -191,10 +215,16 @@ export async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promis
   throw lastError;
 }
 
-/** 去掉模型偶发包裹的 Markdown 代码围栏（```json ... ```）。 */
+/** 去掉模型偶发包裹的 Markdown 代码围栏（```json ... ```）或前后说明文字。 */
 function stripCodeFence(text: string): string {
-  const match = text.match(/^```[a-zA-Z]*\s*([\s\S]*?)\s*```$/);
-  return match ? match[1] : text;
+  const fenceMatch = text.match(/```(?:json|[a-zA-Z]*)?\s*([\s\S]*?)\s*```/);
+  if (fenceMatch) return fenceMatch[1].trim();
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return text.slice(firstBrace, lastBrace + 1);
+  }
+  return text;
 }
 
 export function parseAiJson<T>(
@@ -225,9 +255,25 @@ export function extractApiErrorMessage(error: unknown): { message: string; statu
   if (error instanceof AiDataError) {
     return { message: raw, status: 502 };
   }
-  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
+  const sanitizedRaw = raw.replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***');
+  if (
+    raw.includes('unusual activity') ||
+    raw.includes('temporarily restricted')
+  ) {
     return {
-      message: '大模型 API Key 无效或权限不足，请登录 /admin 后台检查配置。',
+      message:
+        '大模型服务当前账号触发上游风控或临时限制（HTTP 403），已暂停后续生成；请前往 /admin 后台测试连通性、更换可用 API Key 或稍后再试。',
+      status: 403,
+    };
+  }
+  if (
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('PERMISSION_DENIED') ||
+    raw.includes('HTTP 401') ||
+    raw.includes('HTTP 403')
+  ) {
+    return {
+      message: `大模型服务鉴权或权限受限（${sanitizedRaw.slice(0, 180)}），请前往 /admin 后台检查或更换 API Key。`,
       status: 403,
     };
   }
@@ -238,7 +284,7 @@ export function extractApiErrorMessage(error: unknown): { message: string; statu
     };
   }
   if (raw.includes('API Key') || raw.includes('API_KEY')) {
-    return { message: '大模型配置存在问题，请登录 /admin 后台检查。', status: 500 };
+    return { message: '大模型配置存在问题，请前往 /admin 后台检查。', status: 500 };
   }
   // 其余未知错误只记录在服务端日志，不把原始异常文本（可能含内部细节）透传给前端
   console.error('[ai-route] unexpected error:', error);

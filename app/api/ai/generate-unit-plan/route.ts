@@ -4,6 +4,8 @@ import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage, parse
 import { isUnitPlan, hasBasicInfoAndInspiration } from '@/lib/ai-validate';
 import { TeacherBasicInfo, TeachingInspiration, extractGradeShort } from '@/types/case-study';
 
+export const maxDuration = 180;
+
 export async function POST(req: NextRequest) {
   try {
     const { basicInfo, inspiration } = await readJsonBody<{

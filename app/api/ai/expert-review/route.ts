@@ -21,6 +21,8 @@ import {
 
 const isNullable = (v: unknown) => v === null || v === undefined;
 
+export const maxDuration = 180;
+
 export async function POST(req: NextRequest) {
   try {
     const { basicInfo, inspiration, unitPlan, lessonDesign, pptDeck } = await readJsonBody<{

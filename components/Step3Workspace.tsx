@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Check,
   Loader2,
+  Sparkles,
 } from 'lucide-react';
 import {
   ExpertReviewData,
@@ -52,6 +53,7 @@ interface Props {
   onGenerateLessonDesign: () => void;
   onGeneratePptAndWorksheet: () => void;
   onRunExpertReview: () => void;
+  onGenerateMissing: () => void;
   loadingModule: 'unit' | 'lesson' | 'ppt' | 'review' | null;
   generationProgressText: string | null;
   onOpenPrint: (type: PrintDocType) => void;
@@ -78,12 +80,16 @@ export default function Step3Workspace({
   onGenerateLessonDesign,
   onGeneratePptAndWorksheet,
   onRunExpertReview,
+  onGenerateMissing,
   loadingModule,
   generationProgressText,
   onOpenPrint,
   onBackToStep2,
   onGoToExportCenter,
 }: Props) {
+  const hasMissingModules =
+    !unitPlan || !lessonDesign || !pptDeck || !worksheet || !expertReview || isReviewStale;
+
   const tabs: {
     id: WorkspaceTabId;
     label: string;
@@ -109,7 +115,7 @@ export default function Step3Workspace({
           </h2>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onBackToStep2}
@@ -118,6 +124,21 @@ export default function Step3Workspace({
             <ArrowLeft className="w-3.5 h-3.5" />
             返回修改构想
           </button>
+          {hasMissingModules && (
+            <button
+              type="button"
+              onClick={onGenerateMissing}
+              disabled={Boolean(loadingModule)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 text-xs font-medium hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {loadingModule ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              一键补全待生成模块
+            </button>
+          )}
           <button
             type="button"
             onClick={onGoToExportCenter}

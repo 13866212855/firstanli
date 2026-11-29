@@ -334,6 +334,41 @@ export default function CaseWorkbench() {
     });
   };
 
+  // Continue generating only modules that are still missing (or stale review)
+  const handleGenerateMissing = async () => {
+    setStep(3);
+    let unit = state.unitPlan;
+    if (!unit) {
+      setActiveTab('tab2');
+      unit = await generateUnitPlan(state);
+      if (!unit) return;
+    }
+
+    let lesson = state.lessonDesign;
+    if (!lesson) {
+      setActiveTab('tab3');
+      lesson = await generateLessonDesign(unit);
+      if (!lesson) return;
+    }
+
+    let ppt = state.pptDeck;
+    if (!ppt || !state.worksheet) {
+      setActiveTab('tab4');
+      const pw = await generatePptAndWorksheet(lesson);
+      if (!pw) return;
+      ppt = pw.pptDeck;
+    }
+
+    if (!state.expertReview || isReviewStale) {
+      setActiveTab('tab6');
+      await runExpertReview({
+        unitPlan: unit,
+        lessonDesign: lesson,
+        pptDeck: ppt,
+      });
+    }
+  };
+
   // Two-step confirm: the first click only "arms" the button, a second click within 5s actually resets.
   // This prevents one accidental click from wiping AI-generated materials that cost real quota.
   const disarmReset = () => {
@@ -461,19 +496,59 @@ export default function CaseWorkbench() {
 
             {/* Materials Status Summary */}
             <div className="pt-4 border-t border-slate-100 space-y-2.5">
-              <p className="text-xs font-semibold text-slate-500">材料生成状态</p>
-              <div className="space-y-2 text-xs">
-                {[
-                  { label: '基本信息表', ready: Boolean(state.basicInfo.teacherName) },
-                  { label: '单元整体规划', ready: Boolean(state.unitPlan) },
-                  { label: '课时教学设计', ready: Boolean(state.lessonDesign) },
-                  { label: '课时教学课件', ready: Boolean(state.pptDeck) },
-                  { label: '学习任务单', ready: Boolean(state.worksheet) },
-                  { label: '专家100分预审', ready: Boolean(state.expertReview) && !isReviewStale },
-                ].map((item) => (
-                  <div
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">材料生成状态</p>
+                <span className="text-[11px] text-slate-400">点击跳转</span>
+              </div>
+              <div className="space-y-1 text-xs">
+                {(
+                  [
+                    {
+                      label: '基本信息表',
+                      ready: Boolean(state.basicInfo.teacherName),
+                      targetStep: 1 as WizardStep,
+                      targetTab: null as WorkspaceTabId | null,
+                    },
+                    {
+                      label: '单元整体规划',
+                      ready: Boolean(state.unitPlan),
+                      targetStep: 3 as WizardStep,
+                      targetTab: 'tab2' as WorkspaceTabId,
+                    },
+                    {
+                      label: '课时教学设计',
+                      ready: Boolean(state.lessonDesign),
+                      targetStep: 3 as WizardStep,
+                      targetTab: 'tab3' as WorkspaceTabId,
+                    },
+                    {
+                      label: '课时教学课件',
+                      ready: Boolean(state.pptDeck),
+                      targetStep: 3 as WizardStep,
+                      targetTab: 'tab4' as WorkspaceTabId,
+                    },
+                    {
+                      label: '学习任务单',
+                      ready: Boolean(state.worksheet),
+                      targetStep: 3 as WizardStep,
+                      targetTab: 'tab5' as WorkspaceTabId,
+                    },
+                    {
+                      label: '专家100分预审',
+                      ready: Boolean(state.expertReview) && !isReviewStale,
+                      targetStep: 3 as WizardStep,
+                      targetTab: 'tab6' as WorkspaceTabId,
+                    },
+                  ] as const
+                ).map((item) => (
+                  <button
                     key={item.label}
-                    className="flex items-center justify-between text-slate-700"
+                    type="button"
+                    onClick={() => {
+                      setStep(item.targetStep);
+                      if (item.targetTab) setActiveTab(item.targetTab);
+                    }}
+                    className="w-full flex items-center justify-between text-slate-700 hover:bg-slate-50 rounded-md px-1.5 py-1 transition-colors cursor-pointer"
                   >
                     <span>{item.label}</span>
                     {item.label === '专家100分预审' && isReviewStale ? (
@@ -487,9 +562,9 @@ export default function CaseWorkbench() {
                         已就绪
                       </span>
                     ) : (
-                      <span className="text-slate-400">待生成</span>
+                      <span className="text-sky-700 hover:underline">待生成</span>
                     )}
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -589,6 +664,7 @@ export default function CaseWorkbench() {
                   onGenerateLessonDesign={() => generateLessonDesign()}
                   onGeneratePptAndWorksheet={() => generatePptAndWorksheet()}
                   onRunExpertReview={() => runExpertReview()}
+                  onGenerateMissing={handleGenerateMissing}
                   loadingModule={loadingModule}
                   generationProgressText={progressText}
                   onOpenPrint={(type) => setPrintDocType(type)}
@@ -605,8 +681,13 @@ export default function CaseWorkbench() {
                   lessonDesign={state.lessonDesign}
                   pptDeck={state.pptDeck}
                   worksheet={state.worksheet}
+                  expertReview={state.expertReview}
                   onOpenPrint={(type) => setPrintDocType(type)}
                   onBackToStep3={() => setStep(3)}
+                  onJumpToStep3Tab={(tab) => {
+                    setStep(3);
+                    setActiveTab(tab);
+                  }}
                 />
               )}
             </motion.div>

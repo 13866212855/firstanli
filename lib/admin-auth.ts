@@ -1,32 +1,74 @@
 import crypto from 'node:crypto';
-import { NextRequest } from 'next/server';
+import fs from 'node:fs';
+import path from 'node:path';
+import { NextRequest, NextResponse } from 'next/server';
 
 /**
- * 后台登录鉴权。管理员账号密码只存在于服务端常量中，
+ * 后台登录鉴权。管理员账号密码仅在服务端校验，
  * 不下发到浏览器、不在页面任何位置显示。
  */
-const ADMIN_USER = 'admin';
-const ADMIN_PASSWORD = 'admin123';
 const COOKIE_NAME = 'firstanli_admin_session';
 const SESSION_HOURS = 12;
+const SECRET_FILE = path.join(process.cwd(), 'data', '.session-secret');
 
-/** 会话密钥优先取环境变量，缺省时用一个稳定的服务内部值。 */
+function getAdminUser(): string {
+  return process.env.ADMIN_USERNAME || 'admin';
+}
+
+function getAdminPassword(): string {
+  return process.env.ADMIN_PASSWORD || 'admin123';
+}
+
+const globalForSecret = globalThis as typeof globalThis & {
+  __firstanliSessionSecret?: string;
+};
+
 function getSessionSecret(): string {
-  return process.env.ADMIN_SESSION_SECRET || 'firstanli-admin-session-secret-v1';
+  if (process.env.ADMIN_SESSION_SECRET) {
+    return process.env.ADMIN_SESSION_SECRET;
+  }
+  if (globalForSecret.__firstanliSessionSecret) {
+    return globalForSecret.__firstanliSessionSecret;
+  }
+  try {
+    if (fs.existsSync(SECRET_FILE)) {
+      const existing = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+      if (existing.length >= 32) {
+        globalForSecret.__firstanliSessionSecret = existing;
+        return existing;
+      }
+    }
+  } catch {
+    // 忽略读取异常，下面回退生成
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  globalForSecret.__firstanliSessionSecret = generated;
+  try {
+    fs.mkdirSync(path.dirname(SECRET_FILE), { recursive: true });
+    fs.writeFileSync(SECRET_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // 若目录不可写则保留进程内随机密钥
+  }
+  return generated;
 }
 
 export function checkAdminCredentials(username: unknown, password: unknown): boolean {
   const user = typeof username === 'string' ? username.trim() : '';
   const pass = typeof password === 'string' ? password : '';
-  // 使用恒定时间比较，避免时序侧信道
-  const userOk = crypto.timingSafeEqual(
-    Buffer.from(user.padEnd(64, '\0')),
-    Buffer.from(ADMIN_USER.padEnd(64, '\0'))
-  );
-  const passOk = crypto.timingSafeEqual(
-    Buffer.from(pass.padEnd(64, '\0')),
-    Buffer.from(ADMIN_PASSWORD.padEnd(64, '\0'))
-  );
+  const expectedUser = getAdminUser();
+  const expectedPass = getAdminPassword();
+
+  const userBuf = Buffer.from(user.padEnd(64, '\0'));
+  const expectedUserBuf = Buffer.from(expectedUser.padEnd(64, '\0'));
+  const passBuf = Buffer.from(pass.padEnd(64, '\0'));
+  const expectedPassBuf = Buffer.from(expectedPass.padEnd(64, '\0'));
+
+  const userOk =
+    userBuf.length === expectedUserBuf.length &&
+    crypto.timingSafeEqual(userBuf, expectedUserBuf);
+  const passOk =
+    passBuf.length === expectedPassBuf.length &&
+    crypto.timingSafeEqual(passBuf, expectedPassBuf);
   return userOk && passOk;
 }
 
@@ -63,8 +105,78 @@ export function verifySessionToken(token: string | undefined): boolean {
   }
 }
 
+function extractBearerToken(req: NextRequest): string | undefined {
+  const auth = req.headers.get('authorization');
+  if (!auth) return undefined;
+  const match = auth.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim();
+}
+
 export function isAdminRequest(req: NextRequest): boolean {
-  return verifySessionToken(req.cookies.get(COOKIE_NAME)?.value);
+  const cookieToken = req.cookies.get(COOKIE_NAME)?.value;
+  if (verifySessionToken(cookieToken)) return true;
+  const bearerToken = extractBearerToken(req);
+  return verifySessionToken(bearerToken);
+}
+
+/** 校验同源（防范针对 Cookie 鉴权写接口的 CSRF）。 */
+export function verifySameOrigin(req: NextRequest): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true;
+  try {
+    const originHost = new URL(origin).host;
+    const allowedHosts = new Set<string>();
+    const forwardedHost = req.headers.get('x-forwarded-host');
+    const host = req.headers.get('host');
+    if (forwardedHost) allowedHosts.add(forwardedHost.split(',')[0].trim());
+    if (host) allowedHosts.add(host.split(',')[0].trim());
+    if (process.env.APP_URL) {
+      try {
+        allowedHosts.add(new URL(process.env.APP_URL).host);
+      } catch {
+        // ignore invalid APP_URL
+      }
+    }
+    return allowedHosts.has(originHost);
+  } catch {
+    return false;
+  }
+}
+
+export function isHttpsRequest(req: NextRequest): boolean {
+  const proto = req.headers.get('x-forwarded-proto');
+  if (proto) return proto.split(',')[0].trim().toLowerCase() === 'https';
+  const forwarded = req.headers.get('forwarded');
+  if (forwarded && /proto=https/i.test(forwarded)) return true;
+  const origin = req.headers.get('origin');
+  if (origin?.startsWith('https://')) return true;
+  const referer = req.headers.get('referer');
+  if (referer?.startsWith('https://')) return true;
+  return req.url.startsWith('https://');
+}
+
+export function setSessionCookie(req: NextRequest, res: NextResponse, token: string): void {
+  const secure = isHttpsRequest(req);
+  res.cookies.set(COOKIE_NAME, token, {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? 'none' : 'lax',
+    ...(secure ? { partitioned: true } : {}),
+    path: '/',
+    maxAge: SESSION_HOURS * 60 * 60,
+  });
+}
+
+export function clearSessionCookie(req: NextRequest, res: NextResponse): void {
+  const secure = isHttpsRequest(req);
+  res.cookies.set(COOKIE_NAME, '', {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? 'none' : 'lax',
+    ...(secure ? { partitioned: true } : {}),
+    path: '/',
+    maxAge: 0,
+  });
 }
 
 export const ADMIN_COOKIE_NAME = COOKIE_NAME;

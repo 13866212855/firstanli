@@ -9,6 +9,8 @@ import {
   extractGradeShort,
 } from '@/types/case-study';
 
+export const maxDuration = 180;
+
 export async function POST(req: NextRequest) {
   try {
     const { basicInfo, inspiration, unitPlan } = await readJsonBody<{

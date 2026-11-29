@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,

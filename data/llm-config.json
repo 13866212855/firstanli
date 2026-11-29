@@ -1,6 +1,6 @@
 {
   "baseUrl": "https://apihub.agnes-ai.com/v1",
-  "apiKey": "sk-vWM7RHG5n7bljBNi3GgHfygxqiKlUYrPWZLLSUByIGm4BiM9",
+  "apiKey": "sk-0szOtIH4n8CsswpbVVCPU4S5yZI0miJNMjI2of1z6hNdOPno",
   "textModel": "agnes-2.5-flash",
   "imageModel": "agnes-image-2.1-flash",
   "videoModel": "agnes-video-v2.0"

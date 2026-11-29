@@ -88,24 +88,67 @@ export function isUnitPlan(data: unknown): data is UnitPlanData {
   );
 }
 
-export function isLessonDesign(data: unknown): data is LessonDesignData {
+export type LessonDesignPart1 = Pick<
+  LessonDesignData,
+  | 'documentTitle'
+  | 'totalDurationMinutes'
+  | 'chapterInfo'
+  | 'section1Curriculum'
+  | 'section2TextbookAnalysis'
+  | 'section3StudentAnalysis'
+>;
+
+export type LessonDesignPart2 = Pick<
+  LessonDesignData,
+  | 'section4Objectives'
+  | 'section5KeyDifficulties'
+  | 'section6Innovations'
+  | 'section8Evaluation'
+>;
+
+export type LessonDesignPart3 = Pick<LessonDesignData, 'section7TeachingProcess'>;
+
+export type LessonDesignPart4 = Pick<
+  LessonDesignData,
+  | 'section9Blackboard'
+  | 'section10Resources'
+  | 'section11Reflection'
+  | 'section12Homework'
+>;
+
+export function isLessonDesignPart1(data: unknown): data is LessonDesignPart1 {
   if (!isPlainObject(data)) return false;
-  const process = data.section7TeachingProcess;
-  const evaluation = data.section8Evaluation;
-  const blackboard = data.section9Blackboard;
-  const resources = data.section10Resources;
-  const homework = data.section12Homework;
   return (
     isStr(data.documentTitle) &&
     typeof data.totalDurationMinutes === 'number' &&
+    isStr(data.chapterInfo) &&
+    isStr(data.section1Curriculum) &&
     isPlainObject(data.section2TextbookAnalysis) &&
-    isPlainObject(data.section3StudentAnalysis) &&
+    isPlainObject(data.section3StudentAnalysis)
+  );
+}
+
+export function isLessonDesignPart2(data: unknown): data is LessonDesignPart2 {
+  if (!isPlainObject(data)) return false;
+  const evaluation = data.section8Evaluation;
+  return (
     isPlainObject(data.section4Objectives) &&
     isPlainObject(data.section5KeyDifficulties) &&
     isArr(data.section6Innovations) &&
     data.section6Innovations.every(isStr) &&
+    isPlainObject(evaluation) &&
+    isArr(evaluation.rubricTable) &&
+    evaluation.rubricTable.every(isPlainObject)
+  );
+}
+
+export function isLessonDesignPart3(data: unknown): data is LessonDesignPart3 {
+  if (!isPlainObject(data)) return false;
+  const process = data.section7TeachingProcess;
+  return (
     isPlainObject(process) &&
     isArr(process.rows) &&
+    process.rows.length >= 4 &&
     process.rows.every(
       (r) =>
         isPlainObject(r) &&
@@ -113,9 +156,16 @@ export function isLessonDesign(data: unknown): data is LessonDesignData {
         typeof r.durationMinutes === 'number' &&
         typeof r.isHandsOn === 'boolean'
     ) &&
-    isPlainObject(evaluation) &&
-    isArr(evaluation.rubricTable) &&
-    evaluation.rubricTable.every(isPlainObject) &&
+    isStr(process.designIntent)
+  );
+}
+
+export function isLessonDesignPart4(data: unknown): data is LessonDesignPart4 {
+  if (!isPlainObject(data)) return false;
+  const blackboard = data.section9Blackboard;
+  const resources = data.section10Resources;
+  const homework = data.section12Homework;
+  return (
     isPlainObject(blackboard) &&
     isPlainObject(blackboard.diagram) &&
     isArr(blackboard.diagram.columns) &&
@@ -127,6 +177,15 @@ export function isLessonDesign(data: unknown): data is LessonDesignData {
     isPlainObject(homework) &&
     isArr(homework.mandatoryTasks) &&
     isArr(homework.optionalTasks)
+  );
+}
+
+export function isLessonDesign(data: unknown): data is LessonDesignData {
+  return (
+    isLessonDesignPart1(data) &&
+    isLessonDesignPart2(data) &&
+    isLessonDesignPart3(data) &&
+    isLessonDesignPart4(data)
   );
 }
 

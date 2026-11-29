@@ -115,11 +115,18 @@ function buildClient(config: LlmConfig): AiClientLike {
     models: {
       generateContent: async ({ contents, config: requestConfig }) => {
         const schema = requestConfig?.responseSchema;
+        const level = requestConfig?.thinkingConfig?.thinkingLevel;
         const body: Record<string, unknown> = {
           model: config.textModel,
           messages: [{ role: 'user', content: contents }],
+          max_tokens: 8192,
           stream: false,
         };
+        if (level === 'LOW') {
+          body.reasoning_effort = 'none';
+        } else if (level === 'MEDIUM') {
+          body.reasoning_effort = 'low';
+        }
         if (schema) {
           const jsonSchema = toJsonSchema(schema);
           body.response_format = {
@@ -140,18 +147,21 @@ function buildClient(config: LlmConfig): AiClientLike {
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(180000),
         });
-        // 若上游网关/模型不支持嵌套 strict json_schema（返回 400），自动回退到 json_object + schema 提示
-        if (response.status === 400 && schema) {
-          const jsonSchema = toJsonSchema(schema);
+        // 若上游网关/模型不支持 strict json_schema 或 reasoning_effort='none'（返回 400），自动回退到标准 json_object + schema 提示
+        if (response.status === 400) {
+          const jsonSchema = schema ? toJsonSchema(schema) : null;
           const fallbackBody: Record<string, unknown> = {
             model: config.textModel,
             messages: [
               {
                 role: 'user',
-                content: `${contents}\n\n【输出格式要求】必须严格返回单个合法 JSON 对象（不要输出任何额外说明或 Markdown 标记），字段结构严格遵循以下 JSON Schema：\n${JSON.stringify(jsonSchema)}`,
+                content: jsonSchema
+                  ? `${contents}\n\n【输出格式要求】必须严格返回单个合法 JSON 对象（不要输出任何额外说明或 Markdown 标记），字段结构严格遵循以下 JSON Schema：\n${JSON.stringify(jsonSchema)}`
+                  : contents,
               },
             ],
-            response_format: { type: 'json_object' },
+            ...(jsonSchema ? { response_format: { type: 'json_object' } } : {}),
+            max_tokens: 8192,
             stream: false,
           };
           response = await fetch(`${baseUrl}/chat/completions`, {
@@ -169,7 +179,7 @@ function buildClient(config: LlmConfig): AiClientLike {
           throw new Error(`AI 服务返回 HTTP ${response.status}：${detail.slice(0, 300)}`);
         }
         const data = (await response.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
+          choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
         };
         const text = data.choices?.[0]?.message?.content;
         if (typeof text !== 'string' || !text.trim()) {
@@ -227,6 +237,53 @@ function stripCodeFence(text: string): string {
   return text;
 }
 
+/** 轻量修复模型偶发的尾随逗号或字符串内未转义控制字符，仅作容错兜底。 */
+function tryParseWithRepair(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // 清除对象/数组末尾多余逗号，并把字符串中的裸换行/回车转义
+    let inString = false;
+    let escaped = false;
+    let normalized = '';
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (escaped) {
+        normalized += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        normalized += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        normalized += ch;
+        continue;
+      }
+      if (inString) {
+        if (ch === '\n') {
+          normalized += '\\n';
+          continue;
+        }
+        if (ch === '\r') {
+          normalized += '\\r';
+          continue;
+        }
+        if (ch === '\t') {
+          normalized += '\\t';
+          continue;
+        }
+      }
+      normalized += ch;
+    }
+    normalized = normalized.replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(normalized);
+  }
+}
+
 export function parseAiJson<T>(
   text: string | undefined,
   validate: (data: unknown) => data is T,
@@ -237,11 +294,13 @@ export function parseAiJson<T>(
   }
   let data: unknown;
   try {
-    data = JSON.parse(stripCodeFence(text.trim()));
-  } catch {
+    data = tryParseWithRepair(stripCodeFence(text.trim()));
+  } catch (err) {
+    console.error(`[parseAiJson] failed for ${label}:`, err, text.slice(0, 400), '...', text.slice(-200));
     throw new AiDataError(`AI 模型返回的${label}数据格式异常，请稍后重试。`);
   }
   if (!validate(data)) {
+    console.error(`[parseAiJson] validation failed for ${label}`);
     throw new AiDataError(`AI 模型返回的${label}缺少必要字段，请稍后重试。`);
   }
   return data;

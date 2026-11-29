@@ -844,7 +844,13 @@ export default function AdminPage() {
                           id="api-key"
                           type={showKey ? 'text' : 'password'}
                           value={config.apiKey}
+                          onFocus={(e) => {
+                            if (config.apiKey.includes('…')) {
+                              e.currentTarget.select();
+                            }
+                          }}
                           onChange={(e) => updateField('apiKey', e.target.value)}
+                          placeholder="留空或保留掩码则保持原密钥不变"
                           className="w-full px-3 py-2.5 pr-10 rounded-lg border border-slate-200 text-sm font-mono outline-none focus:border-slate-400"
                         />
                         <button
@@ -857,7 +863,7 @@ export default function AdminPage() {
                         </button>
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1.5">
-                        显示为掩码时直接保存即保留原密钥；如需更换请粘贴新密钥。
+                        显示为掩码时直接保存即保留原密钥；点击输入框可直接全选替换粘贴新密钥。
                       </p>
                     </div>
                   </div>

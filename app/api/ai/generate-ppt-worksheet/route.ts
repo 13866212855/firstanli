@@ -44,9 +44,9 @@ export async function POST(req: NextRequest) {
       : '';
 
     const prompt = `你是一名精通信息科技课堂多媒体视觉设计与学案编制的名师工作室专家。
-请基于以下课时的教学设计，同步生成两份参赛核心配套材料：
-1. 《课时教学课件》（pptDeck）：严格对齐“模板 3”要求，共 **12 页**（10-14页之间），坚决拒绝“教材或教案文字搬家”！每页保留精炼关键词与核心提示（每条 bulletPoints 控制在 20 字以内，3-5 条），明确呈现流程图示/任务卡片布局、配图建议占位描述（imagePlaceholderDesc），并在 speakerNotes 中写出详细的教师课堂口语引导语！
-2. 《学生课堂学习任务单》（worksheet）：1-2 页即可直接打印发给初中生使用的课堂学案，包含真实情境任务、3 个递进式课堂探究步骤（含学生实验/调试记录表格列定义）、学生自评与同伴互评量表、以及课后思考题。
+请基于以下课时的教学设计，同步生成两份参赛核心配套材料（注意精炼紧凑，每页/每题直击要点）：
+1. 《课时教学课件》（pptDeck）：严格对齐“模板 3”要求，共 **10～12 页**，坚决拒绝“教材或教案文字搬家”！每页保留精炼关键词（每条 bulletPoints ≤18字，3条即可）、配图占位描述（imagePlaceholderDesc 15～30字），并在 speakerNotes 中写出精炼口语引导语（35～55字）。
+2. 《学生课堂学习任务单》（worksheet）：1-2 页即可直接打印发给初中生使用的课堂学案，包含真实情境任务、3 个递进式课堂探究步骤（每步 guidance 25～45字，含记录表格列定义）、3 条自评互评量表、以及课后思考题。
 
 【基本信息】
 - 教师与单位：${basicInfo.teacherName || '一线教师'} · ${basicInfo.schoolName}
@@ -65,7 +65,7 @@ layoutType 必须从以下 8 种严格挑选：
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,

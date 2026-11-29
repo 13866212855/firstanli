@@ -25,6 +25,10 @@ import {
   ExpertReviewData,
 } from '@/types/case-study';
 import {
+  LessonDesignPart1,
+  LessonDesignPart2,
+  LessonDesignPart3,
+  LessonDesignPart4,
   isExpertReview,
   isLessonDesign,
   isPptDeck,
@@ -82,6 +86,12 @@ export default function CaseWorkbench() {
 
   const persistTimerRef = useRef<number | null>(null);
   const resetTimerRef = useRef<number | null>(null);
+  const lessonDraftRef = useRef<{
+    key: string;
+    part1?: LessonDesignPart1;
+    part2?: LessonDesignPart2;
+    part3?: LessonDesignPart3;
+  } | null>(null);
   // 供 pagehide 时同步 flush 使用，避免闭包拿到旧 state
   const stateRef = useRef(state);
   useEffect(() => {
@@ -230,20 +240,95 @@ export default function CaseWorkbench() {
     unitOverride?: UnitPlanData | null
   ): Promise<LessonDesignData | null> => {
     setLoadingModule('lesson');
-    setProgressText('步骤 2/4：正在生成《课时教学设计》（12项核心要素 · 动手实践≥50%）...');
     setErrorMsg(null);
+    const activeUnitPlan = unitOverride !== undefined ? unitOverride : state.unitPlan;
+    const draftKey = JSON.stringify({
+      gradeBook: state.basicInfo.gradeBook,
+      topic: state.basicInfo.topic,
+      unitName: state.inspiration.unitName,
+      lessonName: state.inspiration.lessonName,
+      caseTitle: state.inspiration.caseTitle,
+      coreIdea: state.inspiration.coreIdea,
+      unitTitle: activeUnitPlan?.documentTitle ?? '',
+    });
+    if (!lessonDraftRef.current || lessonDraftRef.current.key !== draftKey) {
+      lessonDraftRef.current = { key: draftKey };
+    }
+
     try {
-      const json = await postJson<LessonDesignData>(
+      let part1 = lessonDraftRef.current.part1;
+      if (!part1) {
+        setProgressText('步骤 2/4 · 第 1/4 阶段：正在生成课标依据、教材与学情分析...');
+        part1 = await postJson<LessonDesignPart1>(
+          '/api/ai/generate-lesson-design',
+          {
+            stage: 'part1',
+            basicInfo: state.basicInfo,
+            inspiration: state.inspiration,
+            unitPlan: activeUnitPlan,
+          },
+          '生成课时教学设计（第 1 阶段）'
+        );
+        lessonDraftRef.current.part1 = part1;
+      }
+
+      let part2 = lessonDraftRef.current.part2;
+      if (!part2) {
+        setProgressText('步骤 2/4 · 第 2/4 阶段：正在生成核心素养目标、重难点与评价量表...');
+        part2 = await postJson<LessonDesignPart2>(
+          '/api/ai/generate-lesson-design',
+          {
+            stage: 'part2',
+            basicInfo: state.basicInfo,
+            inspiration: state.inspiration,
+            unitPlan: activeUnitPlan,
+            part1,
+          },
+          '生成课时教学设计（第 2 阶段）'
+        );
+        lessonDraftRef.current.part2 = part2;
+      }
+
+      let part3 = lessonDraftRef.current.part3;
+      if (!part3) {
+        setProgressText(
+          '步骤 2/4 · 第 3/4 阶段：正在生成 45 分钟 5 环节教学过程（≥50% 动手实践）...'
+        );
+        part3 = await postJson<LessonDesignPart3>(
+          '/api/ai/generate-lesson-design',
+          {
+            stage: 'part3',
+            basicInfo: state.basicInfo,
+            inspiration: state.inspiration,
+            unitPlan: activeUnitPlan,
+            part1,
+            part2,
+          },
+          '生成课时教学设计（第 3 阶段）'
+        );
+        lessonDraftRef.current.part3 = part3;
+      }
+
+      setProgressText(
+        '步骤 2/4 · 第 4/4 阶段：正在生成板书思维路径图、学习资源、反思与分层作业...'
+      );
+      const part4 = await postJson<LessonDesignPart4>(
         '/api/ai/generate-lesson-design',
         {
+          stage: 'part4',
           basicInfo: state.basicInfo,
           inspiration: state.inspiration,
-          unitPlan: unitOverride !== undefined ? unitOverride : state.unitPlan,
+          unitPlan: activeUnitPlan,
+          part2,
+          part3,
         },
-        '生成课时教学设计'
+        '生成课时教学设计（第 4 阶段）'
       );
-      setState((prev) => ({ ...prev, lessonDesign: json }));
-      return json;
+
+      const merged: LessonDesignData = { ...part1, ...part2, ...part3, ...part4 };
+      lessonDraftRef.current = null;
+      setState((prev) => ({ ...prev, lessonDesign: merged }));
+      return merged;
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '生成课时教学设计失败');
       return null;

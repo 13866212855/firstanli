@@ -1,8 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Type, ThinkingLevel } from '@google/genai';
-import { GEMINI_MODEL, getGeminiClient, withRetry, extractApiErrorMessage, parseAiJson, readJsonBody } from '@/lib/gemini';
-import { isLessonDesign, hasBasicInfoAndInspiration, isPlainObject, isUnitPlan } from '@/lib/ai-validate';
 import {
+  GEMINI_MODEL,
+  getGeminiClient,
+  withRetry,
+  extractApiErrorMessage,
+  parseAiJson,
+  readJsonBody,
+} from '@/lib/gemini';
+import {
+  LessonDesignPart1,
+  LessonDesignPart2,
+  LessonDesignPart3,
+  LessonDesignPart4,
+  hasBasicInfoAndInspiration,
+  isLessonDesignPart1,
+  isLessonDesignPart2,
+  isLessonDesignPart3,
+  isLessonDesignPart4,
+  isPlainObject,
+  isUnitPlan,
+} from '@/lib/ai-validate';
+import {
+  LessonDesignData,
   TeacherBasicInfo,
   TeachingInspiration,
   UnitPlanData,
@@ -11,353 +31,577 @@ import {
 
 export const maxDuration = 180;
 
+type LessonStage = 'part1' | 'part2' | 'part3' | 'part4';
+
+interface RequestPayload {
+  stage?: LessonStage;
+  basicInfo: TeacherBasicInfo;
+  inspiration: TeachingInspiration;
+  unitPlan: UnitPlanData | null;
+  part1?: LessonDesignPart1 | null;
+  part2?: LessonDesignPart2 | null;
+  part3?: LessonDesignPart3 | null;
+}
+
+function isStage(value: unknown): value is LessonStage | undefined {
+  return (
+    value === undefined ||
+    value === 'part1' ||
+    value === 'part2' ||
+    value === 'part3' ||
+    value === 'part4'
+  );
+}
+
+function buildContextHeader(
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  unitPlan: UnitPlanData | null
+): { header: string; gradeShort: string; volume: string; isTopic5AI: boolean } {
+  const gradeShort = extractGradeShort(basicInfo.gradeBook);
+  const volume = basicInfo.gradeBook.slice(3);
+  const isTopic5AI = basicInfo.topic === '专题五';
+  const unitContextText = unitPlan
+    ? `【单元整体规划摘要】
+- 课标依据：${unitPlan.curriculumAlignment.slice(0, 180)}
+- 单元创新点：${unitPlan.innovations.map((i) => i.title).join('；')}`
+    : '';
+
+  const header = `【基础背景】
+- 教师：${basicInfo.teacherName || '一线教师'}，单位：${basicInfo.province}${basicInfo.city} ${basicInfo.schoolName}
+- 教材与年级：${basicInfo.textbookVersion} ${basicInfo.gradeBook}
+- 所属专题：${basicInfo.topic}${isTopic5AI ? '（专题五：须落实AI伦理与合规要求）' : ''}
+- 单元/课时：${inspiration.unitName} / ${inspiration.lessonName}
+- 案例名称：${inspiration.caseTitle}
+- 软硬件环境：${inspiration.hardwareEnv}
+- 核心构想：${inspiration.coreIdea}
+- 学情观察：${inspiration.studentObservation}
+${unitContextText}`;
+
+  return { header, gradeShort, volume, isTopic5AI };
+}
+
+/** 第 1 阶段：基础信息 + 第 1～3 项（课标、教材、学情） */
+async function generatePart1(
+  ai: ReturnType<typeof getGeminiClient>,
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  unitPlan: UnitPlanData | null
+): Promise<LessonDesignPart1> {
+  const { header, gradeShort, volume } = buildContextHeader(basicInfo, inspiration, unitPlan);
+  const prompt = `你是精通《义务教育信息科技课程标准（2022年版）》的教研专家，正在生成《课时教学设计》（模板2）第 1 部分（基础信息与第 1～3 项）。请保持内容专业精准、语言精炼干练。
+
+${header}
+
+【输出规范】
+0. documentTitle 严格为：${basicInfo.textbookVersion}${gradeShort}信息科技${volume}${inspiration.lessonName}教学设计；totalDurationMinutes 为 45；chapterInfo（35字内）说明所属单元及课时定位。
+1. section1Curriculum：紧扣2022版课标第四学段内容与学业要求（120～160字）。
+2. section2TextbookAnalysis（5字段，每字段 40～70字）：unitPosition、competencyValue、progression、techImplementation（贴合本校条件）、aiComplianceNote（AI合规或常规数据安全）。
+3. section3StudentAnalysis（7维度，每字段 35～55字）：learningExperience、knowledgeReserve、abilityLevel、thinkingStyle、interestNeeds、developmentPath、difficultiesAndStrategies（结合试讲观察）。`;
+
+  return withRetry(async () => {
+    const response = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            documentTitle: { type: Type.STRING },
+            totalDurationMinutes: { type: Type.INTEGER },
+            chapterInfo: { type: Type.STRING },
+            section1Curriculum: { type: Type.STRING },
+            section2TextbookAnalysis: {
+              type: Type.OBJECT,
+              properties: {
+                unitPosition: { type: Type.STRING },
+                competencyValue: { type: Type.STRING },
+                progression: { type: Type.STRING },
+                techImplementation: { type: Type.STRING },
+                aiComplianceNote: { type: Type.STRING },
+              },
+              required: [
+                'unitPosition',
+                'competencyValue',
+                'progression',
+                'techImplementation',
+                'aiComplianceNote',
+              ],
+            },
+            section3StudentAnalysis: {
+              type: Type.OBJECT,
+              properties: {
+                learningExperience: { type: Type.STRING },
+                knowledgeReserve: { type: Type.STRING },
+                abilityLevel: { type: Type.STRING },
+                thinkingStyle: { type: Type.STRING },
+                interestNeeds: { type: Type.STRING },
+                developmentPath: { type: Type.STRING },
+                difficultiesAndStrategies: { type: Type.STRING },
+              },
+              required: [
+                'learningExperience',
+                'knowledgeReserve',
+                'abilityLevel',
+                'thinkingStyle',
+                'interestNeeds',
+                'developmentPath',
+                'difficultiesAndStrategies',
+              ],
+            },
+          },
+          required: [
+            'documentTitle',
+            'totalDurationMinutes',
+            'chapterInfo',
+            'section1Curriculum',
+            'section2TextbookAnalysis',
+            'section3StudentAnalysis',
+          ],
+        },
+      },
+    });
+    return parseAiJson(response.text, isLessonDesignPart1, '《课时教学设计》第1部分（课标、教材与学情）');
+  }, 1);
+}
+
+/** 第 2 阶段：第 4～6 项（目标、重难点、创新点）+ 第 8 项（学习评价） */
+async function generatePart2(
+  ai: ReturnType<typeof getGeminiClient>,
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  unitPlan: UnitPlanData | null,
+  part1: LessonDesignPart1
+): Promise<LessonDesignPart2> {
+  const { header } = buildContextHeader(basicInfo, inspiration, unitPlan);
+  const prompt = `你是精通《义务教育信息科技课程标准（2022年版）》的教研专家，正在生成《课时教学设计》（模板2）第 2 部分（教学目标、重难点、创新点与学习评价）。请语言精炼精准。
+
+${header}
+
+【已生成的课标与学情焦点】
+- 课标要求：${part1.section1Curriculum}
+- 困难与对策：${part1.section3StudentAnalysis.difficultiesAndStrategies}
+
+【输出规范】
+4. section4Objectives（每条 45～65字，必须以“在本课学习结束时，学生能够……”开头）：informationAwareness、computationalThinking、digitalLearningAndInnovation、informationSocialResponsibility。
+5. section5KeyDifficulties（每字段 45～75字）：keyPoints、difficultPoints。
+6. section6Innovations：2～3 条具体可验证的创新点（每条 35～60字）。
+8. section8Evaluation：
+   - overview：80～110字，说明诊断性/过程性/表现性评价与“教—学—评”一致性。
+   - rubricTable：3 个评价维度（每格 18～32字）：dimension、weight、levelExcellent、levelGood、levelNeedsWork。`;
+
+  return withRetry(async () => {
+    const response = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            section4Objectives: {
+              type: Type.OBJECT,
+              properties: {
+                informationAwareness: { type: Type.STRING },
+                computationalThinking: { type: Type.STRING },
+                digitalLearningAndInnovation: { type: Type.STRING },
+                informationSocialResponsibility: { type: Type.STRING },
+              },
+              required: [
+                'informationAwareness',
+                'computationalThinking',
+                'digitalLearningAndInnovation',
+                'informationSocialResponsibility',
+              ],
+            },
+            section5KeyDifficulties: {
+              type: Type.OBJECT,
+              properties: {
+                keyPoints: { type: Type.STRING },
+                difficultPoints: { type: Type.STRING },
+              },
+              required: ['keyPoints', 'difficultPoints'],
+            },
+            section6Innovations: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            section8Evaluation: {
+              type: Type.OBJECT,
+              properties: {
+                overview: { type: Type.STRING },
+                rubricTable: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      dimension: { type: Type.STRING },
+                      weight: { type: Type.STRING },
+                      levelExcellent: { type: Type.STRING },
+                      levelGood: { type: Type.STRING },
+                      levelNeedsWork: { type: Type.STRING },
+                    },
+                    required: [
+                      'dimension',
+                      'weight',
+                      'levelExcellent',
+                      'levelGood',
+                      'levelNeedsWork',
+                    ],
+                  },
+                },
+              },
+              required: ['overview', 'rubricTable'],
+            },
+          },
+          required: [
+            'section4Objectives',
+            'section5KeyDifficulties',
+            'section6Innovations',
+            'section8Evaluation',
+          ],
+        },
+      },
+    });
+    return parseAiJson(response.text, isLessonDesignPart2, '《课时教学设计》第2部分（目标、重难点与评价）');
+  }, 1);
+}
+
+/** 校正教学环节时长：保证整数且总和=45分钟，动手实践总计>=24分钟 */
+function normalizeTeachingProcess(part3: LessonDesignPart3): LessonDesignPart3 {
+  const rows = part3.section7TeachingProcess.rows.map((r) => ({
+    ...r,
+    durationMinutes: Math.max(2, Math.round(r.durationMinutes || 5)),
+  }));
+  const sum = () => rows.reduce((s, r) => s + r.durationMinutes, 0);
+  // 若有动手环节，确保动手总时长 >= 24
+  let handsOn = rows.filter((r) => r.isHandsOn).reduce((s, r) => s + r.durationMinutes, 0);
+  if (handsOn < 24 && rows.some((r) => r.isHandsOn)) {
+    const firstHands = rows.find((r) => r.isHandsOn)!;
+    firstHands.durationMinutes += 24 - handsOn;
+  }
+  // 将总时长微调至严格 45 分钟
+  let diff = 45 - sum();
+  while (diff !== 0) {
+    const candidates =
+      diff > 0
+        ? rows.filter((r) => r.isHandsOn)
+        : rows.filter((r) => !r.isHandsOn && r.durationMinutes > 3);
+    const pool = candidates.length > 0 ? candidates : rows.filter((r) => r.durationMinutes > 3);
+    if (pool.length === 0) break;
+    const target = pool[0];
+    if (diff > 0) {
+      target.durationMinutes += 1;
+      diff -= 1;
+    } else {
+      target.durationMinutes -= 1;
+      diff += 1;
+    }
+  }
+  return {
+    section7TeachingProcess: {
+      ...part3.section7TeachingProcess,
+      rows,
+    },
+  };
+}
+
+/** 第 3 阶段（独立请求）：第 7 项 45 分钟 5 环节教学过程 + 设计意图 */
+async function generatePart3(
+  ai: ReturnType<typeof getGeminiClient>,
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  unitPlan: UnitPlanData | null,
+  part1: LessonDesignPart1,
+  part2: LessonDesignPart2
+): Promise<LessonDesignPart3> {
+  const { header } = buildContextHeader(basicInfo, inspiration, unitPlan);
+  const prompt = `你是精通《义务教育信息科技课程标准（2022年版）》的教研专家，正在生成《课时教学设计》（模板2）第 3 部分：第 7 项《教学过程》（5个教学环节）与《设计意图》。
+
+${header}
+
+【已确定的目标与重难点】
+- 核心目标：${JSON.stringify(part2.section4Objectives)}
+- 重难点：${part2.section5KeyDifficulties.keyPoints} | ${part2.section5KeyDifficulties.difficultPoints}
+- 本校条件：${part1.section2TextbookAnalysis.techImplementation}
+
+【严格输出规范】
+- section7TeachingProcess.rows：必须严格输出 **5 个**教学环节对象：
+  1. 情境导入与问题拆解（5分钟，isHandsOn: false）
+  2. 原理探究与方案设计（6分钟，isHandsOn: false）
+  3. 动手实践与原型实现（15分钟，isHandsOn: true）
+  4. 分组调试与参数优化（11分钟，isHandsOn: true）
+  5. 展评总结与迁移拓展（8分钟，isHandsOn: false）
+- 5 个环节 durationMinutes 之和严格为 45 分钟，且 isHandsOn: true 之和 ≥ 24 分钟（占 ≥50%）。
+- 【精炼要求（极其重要）】：每行每个文本字段控制在 **28～55 字**，直击教学动作、核心提问、学生预设与可测产出，不要写长篇空话。
+- designIntent：110～150 字说明如何围绕大概念推进并保障 ≥50% 动手时间。`;
+
+  const raw = await withRetry(async () => {
+    const response = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            section7TeachingProcess: {
+              type: Type.OBJECT,
+              properties: {
+                rows: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      phaseName: { type: Type.STRING },
+                      durationMinutes: { type: Type.INTEGER },
+                      isHandsOn: { type: Type.BOOLEAN },
+                      teachingGoal: { type: Type.STRING },
+                      teacherSpeech: { type: Type.STRING },
+                      teacherQuestions: { type: Type.STRING },
+                      expectedStudentAnswers: { type: Type.STRING },
+                      studentActivity: { type: Type.STRING },
+                      evaluation: { type: Type.STRING },
+                    },
+                    required: [
+                      'phaseName',
+                      'durationMinutes',
+                      'isHandsOn',
+                      'teachingGoal',
+                      'teacherSpeech',
+                      'teacherQuestions',
+                      'expectedStudentAnswers',
+                      'studentActivity',
+                      'evaluation',
+                    ],
+                  },
+                },
+                designIntent: { type: Type.STRING },
+              },
+              required: ['rows', 'designIntent'],
+            },
+          },
+          required: ['section7TeachingProcess'],
+        },
+      },
+    });
+    return parseAiJson(response.text, isLessonDesignPart3, '《课时教学设计》第3部分（45分钟教学过程）');
+  }, 1);
+
+  return normalizeTeachingProcess(raw);
+}
+
+/** 第 4 阶段：第 9～12 项（板书思维路径图、学习资源、反思、分层作业） */
+async function generatePart4(
+  ai: ReturnType<typeof getGeminiClient>,
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  unitPlan: UnitPlanData | null,
+  part2: LessonDesignPart2,
+  part3: LessonDesignPart3
+): Promise<LessonDesignPart4> {
+  const { header, isTopic5AI } = buildContextHeader(basicInfo, inspiration, unitPlan);
+  const processSummary = part3.section7TeachingProcess.rows
+    .map((r) => `${r.phaseName}(${r.durationMinutes}m${r.isHandsOn ? '·实践' : ''})`)
+    .join(' → ');
+
+  const prompt = `你是精通《义务教育信息科技课程标准（2022年版）》的教研专家，正在生成《课时教学设计》（模板2）第 4 部分（第 9～12 项：板书、资源、反思与作业）。请精炼精准。
+
+${header}
+
+【前序教学脉络】
+- 创新点：${part2.section6Innovations.join('；')}
+- 教学流程：${processSummary}
+
+【输出规范】
+9. section9Blackboard：
+   - textLayout：简明结构化文字板书（80～120字）。
+   - diagram：mainTitle、drivingQuestion（一句话）、columns（3～4 列，每列 stageTitle 与 2～3 条简短 nodes，每条12字内）、coreTakeaway（一句话金句）。
+10. section10Resources：physicalEnvironment（3 条，每条15～28字）、virtualEnvironment（3 条，每条15～28字）。
+11. section11Reflection：
+   - generalReflection（55～85字）、improvementPlan（55～85字）。
+   - ${
+     isTopic5AI
+       ? '专题五强制要求（每项65～100字）：aiEthicsRiskPoints（伦理风险）、aiGuidanceAndCompliance（脱敏与人工核验措施）、aiLiteracyObservation（AI素养观察）。'
+       : 'aiEthicsRiskPoints、aiGuidanceAndCompliance、aiLiteracyObservation 各 35～55 字说明数字化安全规范。'
+   }
+12. section12Homework：
+   - overallIntent、assessmentIdea、keyAbilityFocus、difficultyAndNotes（含安全提示），每字段 35～55 字。
+   - mandatoryTasks（2 条必做巩固任务）、optionalTasks（2 条选做拓展任务），每条 30～55 字。`;
+
+  return withRetry(async () => {
+    const response = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            section9Blackboard: {
+              type: Type.OBJECT,
+              properties: {
+                textLayout: { type: Type.STRING },
+                diagram: {
+                  type: Type.OBJECT,
+                  properties: {
+                    mainTitle: { type: Type.STRING },
+                    drivingQuestion: { type: Type.STRING },
+                    columns: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          stageTitle: { type: Type.STRING },
+                          nodes: {
+                            type: Type.ARRAY,
+                            items: { type: Type.STRING },
+                          },
+                        },
+                        required: ['stageTitle', 'nodes'],
+                      },
+                    },
+                    coreTakeaway: { type: Type.STRING },
+                  },
+                  required: ['mainTitle', 'drivingQuestion', 'columns', 'coreTakeaway'],
+                },
+              },
+              required: ['textLayout', 'diagram'],
+            },
+            section10Resources: {
+              type: Type.OBJECT,
+              properties: {
+                physicalEnvironment: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                virtualEnvironment: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: ['physicalEnvironment', 'virtualEnvironment'],
+            },
+            section11Reflection: {
+              type: Type.OBJECT,
+              properties: {
+                generalReflection: { type: Type.STRING },
+                improvementPlan: { type: Type.STRING },
+                aiEthicsRiskPoints: { type: Type.STRING },
+                aiGuidanceAndCompliance: { type: Type.STRING },
+                aiLiteracyObservation: { type: Type.STRING },
+              },
+              required: [
+                'generalReflection',
+                'improvementPlan',
+                'aiEthicsRiskPoints',
+                'aiGuidanceAndCompliance',
+                'aiLiteracyObservation',
+              ],
+            },
+            section12Homework: {
+              type: Type.OBJECT,
+              properties: {
+                overallIntent: { type: Type.STRING },
+                assessmentIdea: { type: Type.STRING },
+                keyAbilityFocus: { type: Type.STRING },
+                difficultyAndNotes: { type: Type.STRING },
+                mandatoryTasks: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                optionalTasks: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: [
+                'overallIntent',
+                'assessmentIdea',
+                'keyAbilityFocus',
+                'difficultyAndNotes',
+                'mandatoryTasks',
+                'optionalTasks',
+              ],
+            },
+          },
+          required: [
+            'section9Blackboard',
+            'section10Resources',
+            'section11Reflection',
+            'section12Homework',
+          ],
+        },
+      },
+    });
+    return parseAiJson(response.text, isLessonDesignPart4, '《课时教学设计》第4部分（板书、反思与作业）');
+  }, 1);
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const { basicInfo, inspiration, unitPlan } = await readJsonBody<{
-      basicInfo: TeacherBasicInfo;
-      inspiration: TeachingInspiration;
-      unitPlan: UnitPlanData | null;
-    }>(
+    const body = await readJsonBody<RequestPayload>(
       req,
-      (d): d is {
-        basicInfo: TeacherBasicInfo;
-        inspiration: TeachingInspiration;
-        unitPlan: UnitPlanData | null;
-      } =>
+      (d): d is RequestPayload =>
         isPlainObject(d) &&
         hasBasicInfoAndInspiration(d) &&
+        isStage(d.stage) &&
         (d.unitPlan === null || d.unitPlan === undefined || isUnitPlan(d.unitPlan))
     );
 
     const ai = getGeminiClient();
-    const gradeShort = extractGradeShort(basicInfo.gradeBook);
-    const volume = basicInfo.gradeBook.slice(3);
-    const isTopic5AI = basicInfo.topic === '专题五';
+    const { stage, basicInfo, inspiration, unitPlan, part1, part2, part3 } = body;
 
-    const unitContextText = unitPlan
-      ? `【已生成的单元整体规划上下文（必须与之高度逻辑自洽）】
-- 单元课标依据：${unitPlan.curriculumAlignment}
-- 单元目标与课时目标映射：${JSON.stringify(unitPlan.goalMappingTable)}
-- 单元创新点：${JSON.stringify(unitPlan.innovations)}`
-      : '';
+    if (stage === 'part1') {
+      const p1 = await generatePart1(ai, basicInfo, inspiration, unitPlan);
+      return NextResponse.json(p1);
+    }
 
-    const prompt = `你是一名精通中国《义务教育信息科技课程标准（2022年版）》的教研专家，正在为一线初中教师生成“新课程背景下教学创新案例征集——信息科技学科”的《课时教学设计》（模板 2，12 项核心要素完备）。
+    if (stage === 'part2') {
+      if (!isLessonDesignPart1(part1)) {
+        return NextResponse.json(
+          { error: '缺少第 1 阶段课标与学情数据，请从第 1 阶段重新生成。' },
+          { status: 400 }
+        );
+      }
+      const p2 = await generatePart2(ai, basicInfo, inspiration, unitPlan, part1);
+      return NextResponse.json(p2);
+    }
 
-【基础背景】
-- 教师：${basicInfo.teacherName || '一线教师'}，单位：${basicInfo.province}${basicInfo.city} ${basicInfo.schoolName}
-- 教材与年级：${basicInfo.textbookVersion} ${basicInfo.gradeBook}
-- 所属专题：${basicInfo.topic} ${isTopic5AI ? '【特别注意：已选专题五，必须严格执行AI伦理与合规红线联动要求！】' : ''}
-- 单元名称：${inspiration.unitName}
-- 本课课时名称：${inspiration.lessonName}
-- 案例名称：${inspiration.caseTitle}
-- 软硬件环境：${inspiration.hardwareEnv}
-- 核心教学构想：${inspiration.coreIdea}
-- 真实学情与试讲观察：${inspiration.studentObservation}
+    if (stage === 'part3') {
+      if (!isLessonDesignPart1(part1) || !isLessonDesignPart2(part2)) {
+        return NextResponse.json(
+          { error: '缺少前两阶段分析与目标数据，请重新分段生成。' },
+          { status: 400 }
+        );
+      }
+      const p3 = await generatePart3(ai, basicInfo, inspiration, unitPlan, part1, part2);
+      return NextResponse.json(p3);
+    }
 
-${unitContextText}
+    if (stage === 'part4') {
+      if (!isLessonDesignPart2(part2) || !isLessonDesignPart3(part3)) {
+        return NextResponse.json(
+          { error: '缺少第 2、3 阶段教学过程数据，请重新分段生成。' },
+          { status: 400 }
+        );
+      }
+      const p4 = await generatePart4(ai, basicInfo, inspiration, unitPlan, part2, part3);
+      return NextResponse.json(p4);
+    }
 
-【12项核心要素与硬性质量规范】
-0. documentTitle 严格采用格式：${basicInfo.textbookVersion}${gradeShort}信息科技${volume}${inspiration.lessonName}教学设计
-   totalDurationMinutes 固定为 45（常规初中一课时 45 分钟）。
-1. 一、对应课标要求（section1Curriculum）：精确对应2022版课标第四学段内容要求与学业质量标准。
-2. 二、教材分析（section2TextbookAnalysis）：分 5 个字段详述：unitPosition（在单元中的位置）、competencyValue（核心素养培育价值）、progression（前后课时关联与知识迁移）、techImplementation（本课技术实现路径与低门槛适配）、aiComplianceNote（若涉及AI工具或本专题为专题五，说明数据隐私、合规使用与算法局限性说明；非AI课程可写“本课主要涉及常规信息系统/实验工具，严守校园网络安全与数据规范”）。
-3. 三、学情分析（section3StudentAnalysis）：必须完整包含 7 个维度：learningExperience（学习经验）、knowledgeReserve（知识储备）、abilityLevel（能力水平）、thinkingStyle（思维特点）、interestNeeds（兴趣需求）、developmentPath（最近发展区与进阶路径）、difficultiesAndStrategies（学习困难预判与针对性应对策略）。须充分融入教师填写的真实试讲观察！
-4. 四、教学目标（section4Objectives）：分 4 大核心素养逐条表述，每条必须以“在本课学习结束时，学生能够……”开头：informationAwareness、computationalThinking、digitalLearningAndInnovation、informationSocialResponsibility。
-5. 五、教学重难点（section5KeyDifficulties）：明确 keyPoints（教学重点）与 difficultPoints（教学难点）。
-6. 六、教学创新点（section6Innovations）：列出 2～3 条核心教学创新点，说明创新举措及对学生高阶思维/素养提升的作用。
-7. 七、教学过程（section7TeachingProcess）：
-   - rows：设计 5～6 个逻辑连贯的教学环节（如：情境导入与任务拆解 -> 原理探究与方案设计 -> 动手实践与代码/硬件实现 -> 分组调试与阈值/参数优化 -> 作品展评与总结迁移）。
-   - 【硬性时间分配红线】：全课 45 分钟，其中标记为 isHandsOn: true 的学生动手实践、实验操作、编写调试优化环节，durationMinutes 之和 **必须 ≥ 23 分钟（即占总课时 ≥ 50%）**！且必须完整体现“设计—实现—调试—优化”工程闭环，严禁碎片化技术演示！
-   - 每行必须包含：
-     * phaseName（环节名称，如“环节三：自主探究与原型实现”）
-     * durationMinutes（整数分钟，总和必须严格等于 45）
-     * isHandsOn（布尔值，学生动手实验/编码/调试/优化填 true，教师讲授导入/纯展示填 false）
-     * teachingGoal（本环节对应达成的目标）
-     * teacherSpeech（详细的教师课堂引导话语，真实自然有感染力）
-     * teacherQuestions（教师提出的启发式核心问题）
-     * expectedStudentAnswers（预设的学生回答及可能出现的典型错误/迷思）
-     * studentActivity（学生具体动手做什么、怎么协作、产出什么）
-     * evaluation（本环节的即时效果评价方式与观测点）
-   - designIntent：在教学过程表格下方附带详细的整体《设计意图》（180-250字），具体说明上述环节如何一步步达成教学目标并保障 ≥50% 动手时间。
-8. 八、学习评价设计（section8Evaluation）：
-   - overview：说明诊断性、过程性、表现性、激励性评价与“教—学—评”一致性设计。
-   - rubricTable：3～4 个维度的可操作课堂评价量表（dimension、weight、levelExcellent、levelGood、levelNeedsWork）。
-9. 九、板书设计（section9Blackboard）：
-   - textLayout：结构化文字板书呈现。
-   - diagram：生成用于渲染「课时板书思维路径图」的 JSON：mainTitle（板书主标题）、drivingQuestion（核心驱动问题）、columns（3～4个递进阶段柱状节点，每列含 stageTitle 和 2-4 条简练 nodes）、coreTakeaway（底部的核心素养/方法凝练金句）。
-10. 十、特色学习资源分析、技术手段应用（section10Resources）：
-   - physicalEnvironment（3-4条物理环境：实验器材、多媒体、智能终端等）
-   - virtualEnvironment（3-4条虚拟环境：数字资源、软件工具、在线学习平台等）
-11. 十一、教学反思（section11Reflection）：
-   - generalReflection（基于学习者分析与目标达成度的对比反思）
-   - improvementPlan（后续迭代改进设想）
-   - ${
-     isTopic5AI
-       ? `【专题五强制红线要求】以下三个字段必须写出详实、深刻、可验证的内容（每项 100-160 字，严禁空洞敷衍）：
-     * aiEthicsRiskPoints：①涉及的人工智能技术潜在伦理风险点（如数据偏见、隐私泄露、过度依赖AI结论、算法黑箱误判风险等）；
-     * aiGuidanceAndCompliance：②采取的教育引导措施与合规保障措施（如本地化脱敏数据集、人工二次核验规则、数据最小化与未成年人保护合规机制等）；
-     * aiLiteracyObservation：③对学生人工智能素养培育的具体成效观察（课堂真实表现、学生对AI局限性的质疑与批判性思考实例等）。`
-       : `虽然本课非专题五，但也请简要填写 aiEthicsRiskPoints、aiGuidanceAndCompliance、aiLiteracyObservation（或填写“本课非人工智能专题，常规教学中已同步渗透数字安全与负责任技术使用引导”及简短说明）。`
-   }
-12. 十二、作业设计（section12Homework）：
-   - overallIntent（整体作业设计意图）
-   - assessmentIdea（达标检测思路）
-   - keyAbilityFocus（关键能力考查思考）
-   - difficultyAndNotes（难度等级说明与居家/机房操作安全注意事项）
-   - mandatoryTasks（2 条明确标记为必做的分层基础/巩固任务）
-   - optionalTasks（2 条明确标记为选做的拓展/跨学科探究任务）`;
-
-    const data = await withRetry(async () => {
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: prompt,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              documentTitle: { type: Type.STRING },
-              totalDurationMinutes: { type: Type.INTEGER },
-              chapterInfo: { type: Type.STRING },
-              section1Curriculum: { type: Type.STRING },
-              section2TextbookAnalysis: {
-                type: Type.OBJECT,
-                properties: {
-                  unitPosition: { type: Type.STRING },
-                  competencyValue: { type: Type.STRING },
-                  progression: { type: Type.STRING },
-                  techImplementation: { type: Type.STRING },
-                  aiComplianceNote: { type: Type.STRING },
-                },
-                required: [
-                  'unitPosition',
-                  'competencyValue',
-                  'progression',
-                  'techImplementation',
-                  'aiComplianceNote',
-                ],
-              },
-              section3StudentAnalysis: {
-                type: Type.OBJECT,
-                properties: {
-                  learningExperience: { type: Type.STRING },
-                  knowledgeReserve: { type: Type.STRING },
-                  abilityLevel: { type: Type.STRING },
-                  thinkingStyle: { type: Type.STRING },
-                  interestNeeds: { type: Type.STRING },
-                  developmentPath: { type: Type.STRING },
-                  difficultiesAndStrategies: { type: Type.STRING },
-                },
-                required: [
-                  'learningExperience',
-                  'knowledgeReserve',
-                  'abilityLevel',
-                  'thinkingStyle',
-                  'interestNeeds',
-                  'developmentPath',
-                  'difficultiesAndStrategies',
-                ],
-              },
-              section4Objectives: {
-                type: Type.OBJECT,
-                properties: {
-                  informationAwareness: { type: Type.STRING },
-                  computationalThinking: { type: Type.STRING },
-                  digitalLearningAndInnovation: { type: Type.STRING },
-                  informationSocialResponsibility: { type: Type.STRING },
-                },
-                required: [
-                  'informationAwareness',
-                  'computationalThinking',
-                  'digitalLearningAndInnovation',
-                  'informationSocialResponsibility',
-                ],
-              },
-              section5KeyDifficulties: {
-                type: Type.OBJECT,
-                properties: {
-                  keyPoints: { type: Type.STRING },
-                  difficultPoints: { type: Type.STRING },
-                },
-                required: ['keyPoints', 'difficultPoints'],
-              },
-              section6Innovations: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              section7TeachingProcess: {
-                type: Type.OBJECT,
-                properties: {
-                  rows: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        phaseName: { type: Type.STRING },
-                        durationMinutes: { type: Type.INTEGER },
-                        isHandsOn: { type: Type.BOOLEAN },
-                        teachingGoal: { type: Type.STRING },
-                        teacherSpeech: { type: Type.STRING },
-                        teacherQuestions: { type: Type.STRING },
-                        expectedStudentAnswers: { type: Type.STRING },
-                        studentActivity: { type: Type.STRING },
-                        evaluation: { type: Type.STRING },
-                      },
-                      required: [
-                        'phaseName',
-                        'durationMinutes',
-                        'isHandsOn',
-                        'teachingGoal',
-                        'teacherSpeech',
-                        'teacherQuestions',
-                        'expectedStudentAnswers',
-                        'studentActivity',
-                        'evaluation',
-                      ],
-                    },
-                  },
-                  designIntent: { type: Type.STRING },
-                },
-                required: ['rows', 'designIntent'],
-              },
-              section8Evaluation: {
-                type: Type.OBJECT,
-                properties: {
-                  overview: { type: Type.STRING },
-                  rubricTable: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        dimension: { type: Type.STRING },
-                        weight: { type: Type.STRING },
-                        levelExcellent: { type: Type.STRING },
-                        levelGood: { type: Type.STRING },
-                        levelNeedsWork: { type: Type.STRING },
-                      },
-                      required: [
-                        'dimension',
-                        'weight',
-                        'levelExcellent',
-                        'levelGood',
-                        'levelNeedsWork',
-                      ],
-                    },
-                  },
-                },
-                required: ['overview', 'rubricTable'],
-              },
-              section9Blackboard: {
-                type: Type.OBJECT,
-                properties: {
-                  textLayout: { type: Type.STRING },
-                  diagram: {
-                    type: Type.OBJECT,
-                    properties: {
-                      mainTitle: { type: Type.STRING },
-                      drivingQuestion: { type: Type.STRING },
-                      columns: {
-                        type: Type.ARRAY,
-                        items: {
-                          type: Type.OBJECT,
-                          properties: {
-                            stageTitle: { type: Type.STRING },
-                            nodes: {
-                              type: Type.ARRAY,
-                              items: { type: Type.STRING },
-                            },
-                          },
-                          required: ['stageTitle', 'nodes'],
-                        },
-                      },
-                      coreTakeaway: { type: Type.STRING },
-                    },
-                    required: ['mainTitle', 'drivingQuestion', 'columns', 'coreTakeaway'],
-                  },
-                },
-                required: ['textLayout', 'diagram'],
-              },
-              section10Resources: {
-                type: Type.OBJECT,
-                properties: {
-                  physicalEnvironment: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                  virtualEnvironment: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                },
-                required: ['physicalEnvironment', 'virtualEnvironment'],
-              },
-              section11Reflection: {
-                type: Type.OBJECT,
-                properties: {
-                  generalReflection: { type: Type.STRING },
-                  improvementPlan: { type: Type.STRING },
-                  aiEthicsRiskPoints: { type: Type.STRING },
-                  aiGuidanceAndCompliance: { type: Type.STRING },
-                  aiLiteracyObservation: { type: Type.STRING },
-                },
-                required: [
-                  'generalReflection',
-                  'improvementPlan',
-                  'aiEthicsRiskPoints',
-                  'aiGuidanceAndCompliance',
-                  'aiLiteracyObservation',
-                ],
-              },
-              section12Homework: {
-                type: Type.OBJECT,
-                properties: {
-                  overallIntent: { type: Type.STRING },
-                  assessmentIdea: { type: Type.STRING },
-                  keyAbilityFocus: { type: Type.STRING },
-                  difficultyAndNotes: { type: Type.STRING },
-                  mandatoryTasks: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                  optionalTasks: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                },
-                required: [
-                  'overallIntent',
-                  'assessmentIdea',
-                  'keyAbilityFocus',
-                  'difficultyAndNotes',
-                  'mandatoryTasks',
-                  'optionalTasks',
-                ],
-              },
-            },
-            required: [
-              'documentTitle',
-              'totalDurationMinutes',
-              'chapterInfo',
-              'section1Curriculum',
-              'section2TextbookAnalysis',
-              'section3StudentAnalysis',
-              'section4Objectives',
-              'section5KeyDifficulties',
-              'section6Innovations',
-              'section7TeachingProcess',
-              'section8Evaluation',
-              'section9Blackboard',
-              'section10Resources',
-              'section11Reflection',
-              'section12Homework',
-            ],
-          },
-        },
-      });
-      return parseAiJson(response.text, isLessonDesign, '《课时教学设计》');
-    });
-    return NextResponse.json(data);
+    // 兼容无 stage 参数的直接调用：服务端依次执行 4 段并合并返回
+    const p1 = await generatePart1(ai, basicInfo, inspiration, unitPlan);
+    const p2 = await generatePart2(ai, basicInfo, inspiration, unitPlan, p1);
+    const p3 = await generatePart3(ai, basicInfo, inspiration, unitPlan, p1, p2);
+    const p4 = await generatePart4(ai, basicInfo, inspiration, unitPlan, p2, p3);
+    const full: LessonDesignData = { ...p1, ...p2, ...p3, ...p4 };
+    return NextResponse.json(full);
   } catch (error) {
     const { message, status } = extractApiErrorMessage(error);
     return NextResponse.json({ error: message }, { status });

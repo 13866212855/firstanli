@@ -32,7 +32,12 @@ export async function postJson<T>(url: string, body: unknown, fallbackError: str
       : null;
 
   if (!res.ok) {
-    throw new Error(errorText || `${fallbackError}失败（HTTP ${res.status}），请重试或检查后台配置。`);
+    const contentType = res.headers.get('content-type') || '未知类型';
+    const preview = rawText.trim().slice(0, 120);
+    throw new Error(
+      errorText ||
+        `${fallbackError}失败（HTTP ${res.status}，${contentType}${preview ? `，${preview}` : ''}），请重试或检查后台配置。`
+    );
   }
   if (!json || typeof json !== 'object') {
     const contentType = res.headers.get('content-type') || '未知类型';

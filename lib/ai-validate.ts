@@ -7,6 +7,7 @@ import {
   PptSlide,
   TeacherBasicInfo,
   TeachingInspiration,
+  TeachingProcessRow,
   UnitPlanData,
   WorksheetData,
 } from '@/types/case-study';
@@ -55,9 +56,10 @@ export function hasBasicInfoAndInspiration(data: unknown): boolean {
 export function getReviewSignature(
   unitPlan: UnitPlanData | null,
   lessonDesign: LessonDesignData | null,
-  pptDeck: PptDeckData | null
+  pptDeck: PptDeckData | null,
+  worksheet: WorksheetData | null = null
 ): string {
-  const source = JSON.stringify({ u: unitPlan, l: lessonDesign, p: pptDeck });
+  const source = JSON.stringify({ u: unitPlan, l: lessonDesign, p: pptDeck, w: worksheet });
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < source.length; i++) {
@@ -67,6 +69,38 @@ export function getReviewSignature(
     h2 = (h2 + c + Math.imul(h2 ^ c, 0x5bd1e995)) >>> 0;
   }
   return `${source.length.toString(36)}-${h1.toString(36)}-${h2.toString(36)}`;
+}
+
+/** 校正教学环节时长：保证整数且总和=45分钟，动手实践总计>=24分钟 */
+export function normalizeTeachingProcessRows(rawRows: TeachingProcessRow[]): TeachingProcessRow[] {
+  const rows = rawRows.map((r) => ({
+    ...r,
+    durationMinutes: Math.max(2, Math.round(r.durationMinutes || 5)),
+  }));
+  const sum = () => rows.reduce((s, r) => s + r.durationMinutes, 0);
+  const handsOn = rows.filter((r) => r.isHandsOn).reduce((s, r) => s + r.durationMinutes, 0);
+  if (handsOn < 24 && rows.some((r) => r.isHandsOn)) {
+    const firstHands = rows.find((r) => r.isHandsOn)!;
+    firstHands.durationMinutes += 24 - handsOn;
+  }
+  let diff = 45 - sum();
+  while (diff !== 0) {
+    const candidates =
+      diff > 0
+        ? rows.filter((r) => r.isHandsOn)
+        : rows.filter((r) => !r.isHandsOn && r.durationMinutes > 3);
+    const pool = candidates.length > 0 ? candidates : rows.filter((r) => r.durationMinutes > 3);
+    if (pool.length === 0) break;
+    const target = pool[0];
+    if (diff > 0) {
+      target.durationMinutes += 1;
+      diff -= 1;
+    } else {
+      target.durationMinutes -= 1;
+      diff += 1;
+    }
+  }
+  return rows;
 }
 
 export function isUnitPlan(data: unknown): data is UnitPlanData {

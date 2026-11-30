@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ShieldCheck,
   AlertOctagon,
@@ -10,26 +10,95 @@ import {
   CheckCircle2,
   XCircle,
   RefreshCw,
+  Archive,
+  Sparkles,
 } from 'lucide-react';
-import { ExpertReviewData } from '@/types/case-study';
+import {
+  ExpertReviewData,
+  LessonDesignData,
+  PptDeckData,
+  TeacherBasicInfo,
+  TeachingInspiration,
+  UnitPlanData,
+  WorksheetData,
+} from '@/types/case-study';
 import { isReviewTargetTab } from '@/lib/ai-validate';
+import { exportAllMaterialsZip } from '@/lib/export-zip';
 
 interface Props {
+  basicInfo: TeacherBasicInfo;
+  inspiration: TeachingInspiration;
+  unitPlan: UnitPlanData | null;
+  lessonDesign: LessonDesignData | null;
+  pptDeck: PptDeckData | null;
+  worksheet: WorksheetData | null;
   data: ExpertReviewData | null;
   /** 预审后材料已被修改，报告可能已不再反映当前材料 */
   isStale: boolean;
   onRunReview: () => void;
   isReviewing: boolean;
+  isBusy: boolean;
+  optimizingIndex: number | null;
+  optimizedSummaries: Record<number, string>;
+  onOptimizeDimension: (
+    dimIndex: number,
+    dim: ExpertReviewData['dimensions'][number]
+  ) => void;
   onJumpToTab: (tab: 'tab2' | 'tab3' | 'tab4' | 'tab5') => void;
 }
 
 export default function Tab6ExpertReview({
+  basicInfo,
+  inspiration,
+  unitPlan,
+  lessonDesign,
+  pptDeck,
+  worksheet,
   data,
   isStale,
   onRunReview,
   isReviewing,
+  isBusy,
+  optimizingIndex,
+  optimizedSummaries,
+  onOptimizeDimension,
   onJumpToTab,
 }: Props) {
+  const [bundling, setBundling] = useState(false);
+  const [bundleNotice, setBundleNotice] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
+
+  const handleBundleDownload = async () => {
+    setBundling(true);
+    setBundleNotice(null);
+    try {
+      const result = await exportAllMaterialsZip({
+        basicInfo,
+        inspiration,
+        unitPlan,
+        lessonDesign,
+        pptDeck,
+        worksheet,
+        expertReview: data,
+      });
+      setBundleNotice({
+        ok: true,
+        text: `已一键打包下载 ${result.count} 份已生成材料（${result.zipFilename}）。提示：正式上传至官方征集平台时，请先解压再逐个上传独立文件。`,
+      });
+    } catch (err) {
+      setBundleNotice({
+        ok: false,
+        text:
+          err instanceof Error
+            ? `打包下载失败：${err.message}`
+            : '打包下载失败，请稍后重试。',
+      });
+    } finally {
+      setBundling(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Card */}
@@ -42,25 +111,71 @@ export default function Tab6ExpertReview({
             严格对照 5 条初审一票否决红线与复审 100 分评分细则，审查当前全套材料的质量与合规性。
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onRunReview}
-          disabled={isReviewing}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {isReviewing ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              专家组正在逐项核验...
-            </>
-          ) : (
-            <>
-              <ClipboardCheck className="w-4 h-4" />
-              {data ? '重新模拟专家打分' : '立即开始模拟专家打分'}
-            </>
-          )}
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleBundleDownload}
+            disabled={bundling}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {bundling ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
+                正在打包压缩...
+              </>
+            ) : (
+              <>
+                <Archive className="w-4 h-4 text-sky-600" />
+                一键打包下载所有材料
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onRunReview}
+            disabled={isBusy}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {isReviewing ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                专家组正在逐项核验...
+              </>
+            ) : (
+              <>
+                <ClipboardCheck className="w-4 h-4" />
+                {data ? '重新模拟专家打分' : '立即开始模拟专家打分'}
+              </>
+            )}
+          </button>
+        </div>
       </div>
+
+      {bundleNotice && (
+        <div
+          className={`rounded-xl border p-4 flex items-start justify-between gap-3 text-xs ${
+            bundleNotice.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {bundleNotice.ok ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            )}
+            <span className="leading-relaxed">{bundleNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBundleNotice(null)}
+            className="text-slate-500 hover:text-slate-800 shrink-0 cursor-pointer"
+          >
+            关闭
+          </button>
+        </div>
+      )}
 
       {isStale && data && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-3 text-sm text-amber-900">
@@ -68,13 +183,13 @@ export default function Tab6ExpertReview({
           <div className="flex-1">
             <p className="font-semibold">材料已修改，当前预审报告可能已过期</p>
             <p className="text-xs text-amber-800 mt-0.5">
-              单元整体规划、课时教学设计或课件在本次预审之后被重新生成或精修过，建议重新运行一次专家预审以获得准确的分数线核对。
+              单元整体规划、课时教学设计、课件或任务单在本次预审之后被重新优化过，建议重新运行一次专家预审以验证最新得分提升。
             </p>
           </div>
           <button
             type="button"
             onClick={onRunReview}
-            disabled={isReviewing}
+            disabled={isBusy}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium hover:bg-amber-700 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -180,6 +295,9 @@ export default function Tab6ExpertReview({
             <div className="space-y-3">
               {data.dimensions.map((dim, idx) => {
                 const ratio = Math.round((dim.score / Math.max(dim.maxScore, 1)) * 100);
+                const targetTab = isReviewTargetTab(dim.targetTab) ? dim.targetTab : 'tab3';
+                const isOptimizingThis = optimizingIndex === idx;
+                const optimizedMsg = optimizedSummaries[idx];
                 return (
                   <div
                     key={idx}
@@ -192,14 +310,34 @@ export default function Tab6ExpertReview({
                           {dim.score} / {dim.maxScore} 分（{ratio}%）
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onJumpToTab(isReviewTargetTab(dim.targetTab) ? dim.targetTab : 'tab3')}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
-                      >
-                        前往对应标签页精修
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => onJumpToTab(targetTab)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 hover:text-sky-900 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          前往对应标签页精修
+                          <ArrowUpRight className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOptimizeDimension(idx, dim)}
+                          disabled={isBusy}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {isOptimizingThis ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              正在针对建议优化...
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="w-3.5 h-3.5" />
+                              针对专家建议进行AI优化
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
@@ -219,6 +357,35 @@ export default function Tab6ExpertReview({
                         <span className="text-slate-700">{dim.suggestions}</span>
                       </div>
                     </div>
+
+                    {optimizedMsg && (
+                      <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <span>
+                            <strong>已完成 AI 优化：</strong>
+                            {optimizedMsg}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onJumpToTab(targetTab)}
+                            className="px-2.5 py-1 rounded border border-emerald-300 bg-white text-emerald-800 font-medium hover:bg-emerald-50 whitespace-nowrap cursor-pointer"
+                          >
+                            查看修改内容
+                          </button>
+                          <button
+                            type="button"
+                            onClick={onRunReview}
+                            disabled={isBusy}
+                            className="px-2.5 py-1 rounded bg-emerald-700 text-white font-medium hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                          >
+                            重新打分验证
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

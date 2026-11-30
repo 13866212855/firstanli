@@ -1,4 +1,5 @@
 import PptxGenJS from 'pptxgenjs';
+import { saveAs } from 'file-saver';
 import {
   PptDeckData,
   TeacherBasicInfo,
@@ -6,11 +7,11 @@ import {
   buildOfficialFilenames,
 } from '@/types/case-study';
 
-export async function exportPptxDeck(
+export async function buildPptxDeckBlob(
   basicInfo: TeacherBasicInfo,
   inspiration: TeachingInspiration,
   deck: PptDeckData
-) {
+): Promise<{ filename: string; blob: Blob }> {
   const filenames = buildOfficialFilenames(basicInfo, inspiration);
   const pptx = new PptxGenJS();
 
@@ -303,5 +304,15 @@ export async function exportPptxDeck(
     }
   });
 
-  await pptx.writeFile({ fileName: filenames.pptPptx });
+  const blob = (await pptx.write({ outputType: 'blob' })) as Blob;
+  return { filename: filenames.pptPptx, blob };
+}
+
+export async function exportPptxDeck(
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  deck: PptDeckData
+) {
+  const { filename, blob } = await buildPptxDeckBlob(basicInfo, inspiration, deck);
+  saveAs(blob, filename);
 }

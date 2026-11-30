@@ -173,11 +173,11 @@ function makeCell(
   });
 }
 
-// 1. 导出《基本信息表》
-export async function exportBasicInfoDocx(
+// 1. 构建 / 导出《基本信息表》
+export async function buildBasicInfoDocxBlob(
   basicInfo: TeacherBasicInfo,
   inspiration: TeachingInspiration
-) {
+): Promise<{ filename: string; blob: Blob }> {
   const filenames = buildOfficialFilenames(basicInfo, inspiration);
 
   const col1 = 2100;
@@ -381,15 +381,23 @@ export async function exportBasicInfoDocx(
   });
 
   const blob = await Packer.toBlob(doc);
-  saveAs(blob, filenames.basicInfoDocx);
+  return { filename: filenames.basicInfoDocx, blob };
 }
 
-// 2. 导出《单元整体规划》（模板 1）
-export async function exportUnitPlanDocx(
+export async function exportBasicInfoDocx(
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration
+) {
+  const { filename, blob } = await buildBasicInfoDocxBlob(basicInfo, inspiration);
+  saveAs(blob, filename);
+}
+
+// 2. 构建 / 导出《单元整体规划》（模板 1）
+export async function buildUnitPlanDocxBlob(
   basicInfo: TeacherBasicInfo,
   inspiration: TeachingInspiration,
   unitPlan: UnitPlanData
-) {
+): Promise<{ filename: string; blob: Blob }> {
   const filenames = buildOfficialFilenames(basicInfo, inspiration);
   const jpgBytes = await renderUnitDiagramJpgBytes(unitPlan.structureDiagram);
 
@@ -509,15 +517,24 @@ export async function exportUnitPlanDocx(
   });
 
   const blob = await Packer.toBlob(doc);
-  saveAs(blob, filenames.unitPlanDocx);
+  return { filename: filenames.unitPlanDocx, blob };
 }
 
-// 3. 导出《课时教学设计》（模板 2）
-export async function exportLessonDesignDocx(
+export async function exportUnitPlanDocx(
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  unitPlan: UnitPlanData
+) {
+  const { filename, blob } = await buildUnitPlanDocxBlob(basicInfo, inspiration, unitPlan);
+  saveAs(blob, filename);
+}
+
+// 3. 构建 / 导出《课时教学设计》（模板 2）
+export async function buildLessonDesignDocxBlob(
   basicInfo: TeacherBasicInfo,
   inspiration: TeachingInspiration,
   lesson: LessonDesignData
-) {
+): Promise<{ filename: string; blob: Blob }> {
   const filenames = buildOfficialFilenames(basicInfo, inspiration);
   const bbJpgBytes = await renderBlackboardDiagramJpgBytes(lesson.section9Blackboard.diagram);
 
@@ -766,15 +783,24 @@ export async function exportLessonDesignDocx(
   });
 
   const blob = await Packer.toBlob(doc);
-  saveAs(blob, filenames.lessonDesignDocx);
+  return { filename: filenames.lessonDesignDocx, blob };
 }
 
-// 4. 导出《学生课堂学习任务单》
-export async function exportWorksheetDocx(
+export async function exportLessonDesignDocx(
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  lesson: LessonDesignData
+) {
+  const { filename, blob } = await buildLessonDesignDocxBlob(basicInfo, inspiration, lesson);
+  saveAs(blob, filename);
+}
+
+// 4. 构建 / 导出《学生课堂学习任务单》
+export async function buildWorksheetDocxBlob(
   basicInfo: TeacherBasicInfo,
   inspiration: TeachingInspiration,
   worksheet: WorksheetData
-) {
+): Promise<{ filename: string; blob: Blob }> {
   const filenames = buildOfficialFilenames(basicInfo, inspiration);
 
   const taskBlocks = worksheet.tasks.flatMap((task) => {
@@ -864,5 +890,14 @@ export async function exportWorksheetDocx(
   });
 
   const blob = await Packer.toBlob(doc);
-  saveAs(blob, filenames.worksheetDocx);
+  return { filename: filenames.worksheetDocx, blob };
+}
+
+export async function exportWorksheetDocx(
+  basicInfo: TeacherBasicInfo,
+  inspiration: TeachingInspiration,
+  worksheet: WorksheetData
+) {
+  const { filename, blob } = await buildWorksheetDocxBlob(basicInfo, inspiration, worksheet);
+  saveAs(blob, filename);
 }

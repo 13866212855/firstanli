@@ -53,6 +53,12 @@ interface Props {
   onGenerateLessonDesign: () => void;
   onGeneratePptAndWorksheet: () => void;
   onRunExpertReview: () => void;
+  onOptimizeDimension: (
+    dimIndex: number,
+    dim: ExpertReviewData['dimensions'][number]
+  ) => void;
+  optimizingDimensionIndex: number | null;
+  optimizedSummaries: Record<number, string>;
   onGenerateMissing: () => void;
   loadingModule: 'unit' | 'lesson' | 'ppt' | 'review' | null;
   generationProgressText: string | null;
@@ -80,6 +86,9 @@ export default function Step3Workspace({
   onGenerateLessonDesign,
   onGeneratePptAndWorksheet,
   onRunExpertReview,
+  onOptimizeDimension,
+  optimizingDimensionIndex,
+  optimizedSummaries,
   onGenerateMissing,
   loadingModule,
   generationProgressText,
@@ -248,10 +257,20 @@ export default function Step3Workspace({
 
         {activeTab === 'tab6' && (
           <Tab6ExpertReview
+            basicInfo={basicInfo}
+            inspiration={inspiration}
+            unitPlan={unitPlan}
+            lessonDesign={lessonDesign}
+            pptDeck={pptDeck}
+            worksheet={worksheet}
             data={expertReview}
             isStale={isReviewStale}
             onRunReview={onRunExpertReview}
-            isReviewing={loadingModule === 'review'}
+            isReviewing={loadingModule === 'review' && optimizingDimensionIndex === null}
+            isBusy={Boolean(loadingModule)}
+            optimizingIndex={optimizingDimensionIndex}
+            optimizedSummaries={optimizedSummaries}
+            onOptimizeDimension={onOptimizeDimension}
             onJumpToTab={(t) => onTabChange(t)}
           />
         )}

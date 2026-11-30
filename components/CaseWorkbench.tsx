@@ -34,6 +34,7 @@ import {
   isPptDeck,
   isUnitPlan,
   isWorksheet,
+  isReviewTargetTab,
   getReviewSignature,
 } from '@/lib/ai-validate';
 import { postJson } from '@/lib/client-ai';
@@ -80,6 +81,8 @@ export default function CaseWorkbench() {
     'unit' | 'lesson' | 'ppt' | 'review' | null
   >(null);
   const [progressText, setProgressText] = useState<string | null>(null);
+  const [optimizingDimensionIndex, setOptimizingDimensionIndex] = useState<number | null>(null);
+  const [optimizedSummaries, setOptimizedSummaries] = useState<Record<number, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [printDocType, setPrintDocType] = useState<PrintDocType | null>(null);
   const [resetArmed, setResetArmed] = useState(false);
@@ -196,8 +199,9 @@ export default function CaseWorkbench() {
 
   // Expert review goes stale as soon as any reviewed material changes afterwards
   const currentReviewSignature = useMemo(
-    () => getReviewSignature(state.unitPlan, state.lessonDesign, state.pptDeck),
-    [state.unitPlan, state.lessonDesign, state.pptDeck]
+    () =>
+      getReviewSignature(state.unitPlan, state.lessonDesign, state.pptDeck, state.worksheet),
+    [state.unitPlan, state.lessonDesign, state.pptDeck, state.worksheet]
   );
   const isReviewStale =
     Boolean(state.expertReview) && state.reviewSignature !== currentReviewSignature;
@@ -370,7 +374,9 @@ export default function CaseWorkbench() {
   };
 
   const runExpertReview = async (
-    overrides?: Partial<Pick<CaseStudyState, 'unitPlan' | 'lessonDesign' | 'pptDeck'>>
+    overrides?: Partial<
+      Pick<CaseStudyState, 'unitPlan' | 'lessonDesign' | 'pptDeck' | 'worksheet'>
+    >
   ): Promise<ExpertReviewData | null> => {
     setLoadingModule('review');
     setProgressText('步骤 4/4：正在进行 5 条一票否决红线核查与 100 分专家预审...');
@@ -381,16 +387,77 @@ export default function CaseWorkbench() {
       unitPlan: overrides?.unitPlan ?? state.unitPlan,
       lessonDesign: overrides?.lessonDesign ?? state.lessonDesign,
       pptDeck: overrides?.pptDeck ?? state.pptDeck,
+      worksheet: overrides?.worksheet ?? state.worksheet,
     };
     try {
       const json = await postJson<ExpertReviewData>('/api/ai/expert-review', payload, '专家预审');
-      const signature = getReviewSignature(payload.unitPlan, payload.lessonDesign, payload.pptDeck);
+      const signature = getReviewSignature(
+        payload.unitPlan,
+        payload.lessonDesign,
+        payload.pptDeck,
+        payload.worksheet
+      );
       setState((prev) => ({ ...prev, expertReview: json, reviewSignature: signature }));
+      setOptimizedSummaries({});
       return json;
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '专家预审失败');
       return null;
     } finally {
+      setLoadingModule(null);
+      setProgressText(null);
+    }
+  };
+
+  const optimizeDimensionByAdvice = async (
+    dimIndex: number,
+    dim: ExpertReviewData['dimensions'][number]
+  ) => {
+    setOptimizingDimensionIndex(dimIndex);
+    setLoadingModule('review');
+    setProgressText(`正在根据「${dim.name}」专家建议进行 AI 深度优化...`);
+    setErrorMsg(null);
+    try {
+      const res = await postJson<{
+        updatedTarget: 'unitPlan' | 'lessonDesign' | 'pptDeck' | 'worksheet';
+        unitPlan?: UnitPlanData;
+        lessonDesign?: LessonDesignData;
+        pptDeck?: PptDeckData;
+        worksheet?: WorksheetData;
+        optimizationSummary: string;
+      }>(
+        '/api/ai/optimize-by-advice',
+        {
+          dimensionName: dim.name,
+          score: dim.score,
+          maxScore: dim.maxScore,
+          strengths: dim.strengths,
+          suggestions: dim.suggestions,
+          targetTab: isReviewTargetTab(dim.targetTab) ? dim.targetTab : 'tab3',
+          basicInfo: state.basicInfo,
+          inspiration: state.inspiration,
+          unitPlan: state.unitPlan,
+          lessonDesign: state.lessonDesign,
+          pptDeck: state.pptDeck,
+          worksheet: state.worksheet,
+        },
+        `针对「${dim.name}」建议进行 AI 优化`
+      );
+      setState((prev) => ({
+        ...prev,
+        ...(res.unitPlan ? { unitPlan: res.unitPlan } : {}),
+        ...(res.lessonDesign ? { lessonDesign: res.lessonDesign } : {}),
+        ...(res.pptDeck ? { pptDeck: res.pptDeck } : {}),
+        ...(res.worksheet ? { worksheet: res.worksheet } : {}),
+      }));
+      setOptimizedSummaries((prev) => ({
+        ...prev,
+        [dimIndex]: res.optimizationSummary,
+      }));
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : '针对专家建议优化失败');
+    } finally {
+      setOptimizingDimensionIndex(null);
       setLoadingModule(null);
       setProgressText(null);
     }
@@ -416,6 +483,7 @@ export default function CaseWorkbench() {
       unitPlan: unit,
       lessonDesign: lesson,
       pptDeck: pw.pptDeck,
+      worksheet: pw.worksheet,
     });
   };
 
@@ -437,11 +505,13 @@ export default function CaseWorkbench() {
     }
 
     let ppt = state.pptDeck;
-    if (!ppt || !state.worksheet) {
+    let worksheet = state.worksheet;
+    if (!ppt || !worksheet) {
       setActiveTab('tab4');
       const pw = await generatePptAndWorksheet(lesson);
       if (!pw) return;
       ppt = pw.pptDeck;
+      worksheet = pw.worksheet;
     }
 
     if (!state.expertReview || isReviewStale) {
@@ -450,6 +520,7 @@ export default function CaseWorkbench() {
         unitPlan: unit,
         lessonDesign: lesson,
         pptDeck: ppt,
+        worksheet,
       });
     }
   };
@@ -749,6 +820,9 @@ export default function CaseWorkbench() {
                   onGenerateLessonDesign={() => generateLessonDesign()}
                   onGeneratePptAndWorksheet={() => generatePptAndWorksheet()}
                   onRunExpertReview={() => runExpertReview()}
+                  onOptimizeDimension={optimizeDimensionByAdvice}
+                  optimizingDimensionIndex={optimizingDimensionIndex}
+                  optimizedSummaries={optimizedSummaries}
                   onGenerateMissing={handleGenerateMissing}
                   loadingModule={loadingModule}
                   generationProgressText={progressText}
